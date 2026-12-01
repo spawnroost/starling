@@ -1,0 +1,55 @@
+# Site file for the shared edge Caddy: copied to /srv/edge/sites/starling.caddy by deploy/ship.sh, which
+# validates the whole edge config and reloads Caddy (see deploy/README.md). Self-contained: it defines its
+# own header snippet and does not use the edge's `(common)`.
+#
+# Upstreams are Docker network aliases on the external network `edge`, which the starling api and web
+# containers join (no host ports are published). Like Perch, static files are served by the web container
+# (deploy/web.Caddyfile: immutable /assets/*, no-cache index.html, SPA fallback); this file adds TLS-side
+# concerns: compression, security headers, CSP, the /api body limit and routing.
+#
+# CSP notes
+# - No third-party origins: fonts are self-hosted (@fontsource) and the browser only talks to this origin.
+# - index.html has one inline script (the theme bootstrap). It is allowed by hash, not by 'unsafe-inline'.
+#   ship.sh fails if this hash no longer matches index.html. Recompute:
+#   sed -n 's|.*<script>\(.*\)</script>.*|\1|p' index.html | head -1 | tr -d '\n' | openssl dgst -sha256 -binary | base64
+# - style-src 'unsafe-inline': CodeMirror injects <style> elements at runtime. Style-only, low risk.
+# - 'unsafe-eval' is needed because the code runner (src/engine/run.ts, inside the Web Worker) builds the
+#   instrumented user code with `new Function`, and Babel runs there too. It is scoped as narrowly as CSP
+#   allows: it is NOT in the page's policy. Only the worker script response (/assets/worker-*.js) carries
+#   its own policy, because a worker takes its CSP from its own response headers. That policy has
+#   script-src 'self' 'unsafe-eval' and connect-src 'none', so even though the worker runs the visitor's code, that
+#   code cannot make network requests, and the page itself cannot eval.
+
+(starling_security) {
+	@doc not path_regexp ^/assets/worker-.*\.js$
+	@worker path_regexp ^/assets/worker-.*\.js$
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		-Server
+	}
+	header @doc Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'sha256-os2h2vWZ2nso2aNOvnmLtyZ4V4sCnM0pyIM9T3keLoE='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'self'; manifest-src 'self'; upgrade-insecure-requests"
+	header @worker Content-Security-Policy "default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'none'"
+	encode zstd gzip
+}
+
+starling.spawnroost.com {
+	import starling_security
+
+	# API: the app sets its own cache headers. Code is capped at 64 KB, so 256 KB leaves room for JSON overhead.
+	handle /api/* {
+		request_body {
+			max_size 256KB
+		}
+		reverse_proxy starling-api:8787
+	}
+
+	# Everything else is the static web app (SPA shell, assets, icons).
+	handle {
+		reverse_proxy starling-web:8080
+	}
+}

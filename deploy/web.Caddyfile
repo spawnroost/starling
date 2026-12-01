@@ -1,0 +1,23 @@
+# Static server inside the web image. TLS, compression and the security headers/CSP live in the edge
+# Caddy (deploy/starling.caddy); this one only serves files, falls back to the SPA shell, and sets cache rules.
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	root * /srv
+
+	# Hashed build output: never changes under the same URL. A missing asset is a real 404, not the SPA shell.
+	handle /assets/* {
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# Everything else (index.html, favicon, og image) always revalidates; unknown paths are client-side routes.
+	handle {
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

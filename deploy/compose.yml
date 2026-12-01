@@ -1,0 +1,122 @@
+# Starling production stack (one Compose project, `starling`, on the shared VPS).
+#   postgres -> api (runs migrations, then serves), web, cron (nightly backup)
+# No host ports are published. The shared edge Caddy (/srv/edge) reaches the containers over the
+# external Docker network `edge` by alias: starling-api:8787 and starling-web:8080 (site file: deploy/starling.caddy).
+#
+# Server: docker compose --env-file .env up -d     (see deploy/README.md; ship.sh does this)
+
+name: ${COMPOSE_PROJECT_NAME:-starling}
+
+x-logging: &logging
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+x-db-url: &db-url postgres://starling:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/starling
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: starling
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: starling
+      TZ: ${TZ:-UTC}
+    # Project default network only, no published port: `docker compose exec postgres psql -U starling -d starling`.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U starling -d starling']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 512m
+    stop_grace_period: 1m
+    logging: *logging
+
+  # The container command runs `node dist/migrate.js` and then `node dist/index.js`; the image HEALTHCHECK
+  # polls /api/health.
+  api:
+    image: starling-api:${IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-UTC}
+      PORT: '8787'
+      HOST: ${HOST:-0.0.0.0}
+      DATABASE_URL: *db-url
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET (32+ chars)}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL (public https origin)}
+      WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN (public https origin)}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      PROBLEMS_DIR: ${PROBLEMS_DIR:-/app/problems}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 512m
+    networks:
+      default:
+        aliases: ['${EDGE_ALIAS:-starling}-api']
+      edge:
+        aliases: ['${EDGE_ALIAS:-starling}-api']
+    logging: *logging
+
+  web:
+    image: starling-web:${IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: web
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 64m
+    networks:
+      default:
+        aliases: ['${EDGE_ALIAS:-starling}-web']
+      edge:
+        aliases: ['${EDGE_ALIAS:-starling}-web']
+    logging: *logging
+
+  # Daily pg_dump into the `backups` volume (+ optional copy to R2). See deploy/README.md for restore.
+  cron:
+    image: starling-cron:${IMAGE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: cron
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-UTC}
+      DATABASE_URL: *db-url
+      BACKUP_AT: ${BACKUP_AT:-02:00}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BACKUP_BUCKET: ${R2_BACKUP_BUCKET:-}
+    volumes:
+      - backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 128m
+    logging: *logging
+
+networks:
+  # The VPS-wide Caddy (/srv/edge) creates this network; it must exist before `up`.
+  edge:
+    name: ${EDGE_NETWORK:-edge}
+    external: true
+
+volumes:
+  pgdata:
+  backups:
