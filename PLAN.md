@@ -1,0 +1,106 @@
+# Starling (DSA visualizer): plan (created 2026-12-01)
+
+Name: **Starling** (decided 2026-12-02). Repo: github.com/spawnroost/starling (renamed from jsxrunner; its old jsxRunner code is still on `main`). Planned URL: starling.spawnroost.com.
+
+A web app where you write LeetCode-style JS and the visualization updates live as you type, line by line. Focus: an editor that feels snappy like Zed, plus clear animations. No game layer.
+
+## Why build it (gap in existing tools)
+- Python Tutor: runs your code, but the visuals are plain boxes and arrows. It doesn't know the patterns (no "window", "pointer", "pivot") and has no game layer.
+- algorithm-visualizer.org: looks nice, but you have to hand-write tracer calls.
+- VisuAlgo: only canned algorithms, and it can't run your code.
+- **Ours:** live as you type (no Run button), runs your own code with no tracer calls, recognizes DS patterns, uses rich animations.
+
+## Stack
+- Vite + React + TypeScript; animation with Framer Motion + SVG.
+- CodeMirror 6 (lighter and faster than Monaco), minimal chrome, Zed-like theme and keybindings.
+- Execution: a Web Worker. `@babel/standalone` rewrites user code to snapshot variables after every statement. There's a step cap of about 5k steps to catch infinite loops, plus a timeout.
+- Storage: localStorage first (your code per problem, settings). A backend comes later, if ever.
+- Deploy: a static build, so Vercel, Cloudflare Pages, or the OVH VPS.
+
+## Languages
+JS only for now. Keep the trace format language-neutral (plain JSON snapshots) so renderers never care what language produced it. A later language only needs its own tracer: Python via Pyodide + `sys.settrace` (moderate). Java/C++ would need a backend or WASM compilers plus debugger-based tracing (hard), so skip them.
+
+## Core: the trace engine
+1. Instrument: after each statement, emit `{line, scopes:{var: deepClone(value)}, callStack}`.
+2. Infer the type of each variable: an array, an integer used as an index into an array (shown as a pointer), a Map/Set/object (shown as a table), `{val,next}` (a linked list), `{val,left,right}` (a tree), an adjacency list (a graph), or a 2D array (a grid/DP table).
+3. Renderers per type (the arrows between nodes come from the trace data):
+   - Array: cells with pointer arrows (i/j/left/right/mid). A window shown as a highlighted span when there are two pointers.
+   - Hash map: rows that glow when a key is read or written.
+   - Stack/queue: vertical or horizontal blocks that push or pop with animation.
+   - Linked list: nodes with arrows that redirect smoothly (so "reverse" looks like reversing).
+   - Tree: auto-layout; the visited path lights up; DFS/BFS order is shown.
+   - Graph: force layout; frontier, visited and edges get colors.
+   - DP grid: cells fill in with arrows to the cells each value depends on.
+   - Recursion: a call-stack panel plus a recursion-tree view.
+   - Deque / monotonic stack/queue: blocks at both ends; popped elements visibly "beaten" by the incoming value.
+   - Heap / priority queue: shown as both a tree and its backing array, with sift-up/down swaps animated across both. Detect a heap from arrays that `heapPush`/`heapPop` helpers touch (we ship a tiny `MinHeap`/`MaxHeap` helper class, since JS has none).
+   - Trie: a tree of characters; end-of-word nodes marked; insert/search path lights up.
+   - Union-Find (DSU): a forest of parent pointers plus the `parent[]` array; union and path compression are animated.
+   - Doubly linked list / LRU: nodes with arrows both ways, plus a hash map pointing into the list.
+   - Intervals: horizontal bars on a number line (merge, insert, meeting rooms, sweep line).
+   - Matrix / grid traversal: cells that colour as BFS/DFS/flood fill visits them (islands, rotting oranges).
+   - Segment tree / Fenwick tree (BIT): the tree over the array ranges each node covers; query/update paths light up.
+   - Bits: a row of 0/1 cells for integers used with bitwise ops.
+   - Sorting: bar view for arrays being sorted (swaps/compares highlighted), with array cells as the alternate view.
+   - Detection fallback: anything not recognized shows as a clean collapsible JSON tree, never a crash. A per-variable "view as…" menu lets the user override the inferred type.
+4. Player: play/pause, step forward and back, speed, a timeline scrubber, and the current line highlighted in the editor.
+
+## Trace engine spec (decided before M1)
+- **Instrument (Babel plugin, in the worker):** turn every loop/if body into a block. After each statement, insert `__t(line, () => ({...vars}))`, where `vars` are the bindings visible at that point (from Babel scope, excluding `__*` and functions). Also add a `__t` at loop-test time so each iteration shows up even when the body is empty. For `return`, record the value before returning. Wrap function bodies in `__enter(name, args)` / `try{}finally{__exit()}` to keep a call stack.
+- **Snapshot serialisation:** a WeakMap gives every object a stable id (`o1`, `o2`…) for the whole run, so renderers can animate by identity. The format is plain JSON: primitives as-is; `{k:'arr',id,v:[…]}`, `{k:'obj',id,v:{…}}`, `{k:'map',id,v:[[k,v]…]}`, `{k:'set',id,v:[…]}`, and a repeat or cyclic object becomes `{k:'ref',id}`. Depth cap 6, size cap 200 items, then `{k:'trunc'}`.
+- **Step:** `{line, vars, stack:[{fn,line}], ret?}`. Stop at 5000 steps with a "step limit" error; the main thread terminates the worker after 1000 ms. Hand-rolled runtime errors are kept as `{error, line}` alongside the steps made so far.
+- **Static hints (from the same Babel pass):** `indexOf: {i:'nums', j:'nums'}` from computed member expressions `arr[i]`, `arr[i±k]` and `s[i]` / `s.charAt(i)`. Pointer inference uses these first, then a name heuristic (`i,j,k,l,r,left,right,lo,hi,mid,start,end,slow,fast`) where the integer is in range of one array/string in scope.
+- **Map glow:** diff consecutive snapshots by object id → `changed: Set<path>`. Reads are skipped in M1.
+- **Harness:** the user code defines a function. The test-case bar holds args as JS literals (`numbers = [2,7,11,15], target = 9`); the worker calls the first top-level function with those args in order.
+
+## Live mode (the core feel)
+- Every edit re-runs in the worker, debounced ~120 ms; the previous run is killed if it is still going. Target under 50 ms from typing to a fresh picture for normal inputs.
+- Cursor-linked view: put the cursor on a line and the visual shows the state when that line ran. A small iteration scrubber appears for lines inside loops (iteration 3 of 8).
+- Inline values: faint end-of-line hints like `left = 3  best = 3` (as Quokka does).
+- Broken code mid-typing: keep the last good picture, dim it, show the error under that line. Never flash or blank the view.
+- Inputs: an editable test-case bar above the visual (`s = "abcabcbb"`); a run of the whole case list shows pass/fail.
+- Play/step controls stay available for watching a full run.
+
+## Design (professional look from M1 on)
+- A small in-house design system in `src/design/`: tokens (colour, spacing, radius, type scale, motion durations/easings) as CSS variables plus a few primitives (Button, IconButton, Panel, Tabs, Slider, Kbd, Tooltip). Every renderer uses tokens only, with no ad-hoc colours.
+- Dark theme first (Zed-like), with a light theme from the same tokens. Fonts: Inter for UI, JetBrains Mono for code and values.
+- Semantic colours shared by all renderers: pointer, active/compare, visited, frontier, window, success, error. A pointer's colour stays the same across views.
+- Motion: one spring preset for movement and a short fade for value changes. Respect `prefers-reduced-motion`.
+- Icons: lucide-react. Radix primitives where accessibility matters (tooltips, menus, slider).
+- Layout: resizable split (editor | visual), with test-case bar and player along the bottom of the visual pane.
+
+## Problem format
+`problems/<slug>.json`: title, description, function signature, test cases, pattern tags, Seed it with the problems from ~/projects/dsa/PLAN.md. A free scratch mode needs no problem at all.
+
+## Milestones (rough effort)
+- **M1 (1–2 sessions):** design tokens + primitives, editor + worker + trace engine + live re-run on typing + array/pointer/map renderers + JSON fallback + step player. Two Sum II, Valid Palindrome and Longest Substring visualize correctly.
+- **M2 (1 session):** stack/queue/deque/monotonic, linked list (single + doubly), test cases, problem list.
+- **M3 (1–2 sessions):** tree, graph, grid/DP, matrix traversal, recursion view.
+- **M4 (1–2 sessions):** heap (+ helper class), trie, union-find, intervals, segment/Fenwick tree, bits, sorting bars, "view as…" override.
+- **M5 (1 session):** live-mode polish (cursor-linked view, inline values, error handling, speed tuning) and a Big-O check.
+- **M6 (polish + deploy):** design pass, sounds, mobile layout. Pick a name and make a logo (SVG mark + favicon + OG image), then deploy on spawnroost.
+
+## Accounts & sync (decided 2026-12-02, built as M1.5 before M2)
+Follows the spawnroost pattern (`~/projects/spawnroost-handoff.md`, reference app `~/projects/perch`): our own API, its own Postgres, Docker Compose behind the shared Caddy edge on the OVH VPS.
+- **Layout:** the frontend stays at the repo root; a new `server/` package holds Hono + `@hono/node-server`, better-auth, Drizzle + `pg`, on port 8787. Vite dev proxies `/api` → `localhost:8787`. Local Postgres via `docker-compose.dev.yml` on host port **5440** (5432 is taken).
+- **Auth:** better-auth, email + password only (min 8 characters, no email verification since there is no mail service), in every environment. No OAuth providers. Signed out (guest), code and args live in sessionStorage (kept across a refresh, lost when the tab closes) with no history, progress, attempts, activity pings or server calls beyond the session check.
+- **Tables** (besides better-auth's):
+  - `solutions(user_id, slug, code, args, updated_at)`, PK (user_id, slug).
+  - `attempts(id, user_id, slug, code, args, passed bool null, created_at)`: a snapshot is taken when the code has changed since the last snapshot and the editor has been idle for 30 s, and always on a solve. Keep the newest 50 per (user, slug).
+  - `solves(user_id, slug, first_solved_at, last_solved_at, times)`.
+  - `activity(user_id, day date, edits int, solves int)`, PK (user_id, day). Stats and streaks are computed from this, in the user's timezone (sent as a header).
+- **API** (all under `/api`, session cookie, zod-validated, code ≤ 64 KB):
+  - `GET /me/progress`: all of the user's solutions, solves, and stats.
+  - `PUT /solutions/:slug`.
+  - `GET|POST /attempts/:slug`.
+  - `POST /solves/:slug`.
+  - `POST /activity/ping`.
+  - `GET /stats`: solved total and per pattern tag, current/longest streak, last 365 days.
+  - A simple in-memory rate limit per user.
+- **Client sync:** signed in, `store` is local-first (localStorage cache, written instantly) plus a debounced 1.5 s PUT. On sign-in, this tab's guest code is merged into the account (per slug, newer `updated_at` wins) and the sessionStorage copies are cleared. On sign-out, all account-cached `dsav.*` code/args/queue keys are removed from localStorage and the editor resets to starter code. Offline: queue in localStorage and flush on reconnect.
+- **UI:** a header avatar menu (sign in / out) and a "Progress" page (solved count by pattern, streak, a GitHub-style activity calendar). A History drawer per problem lists attempts with time and pass/fail; selecting one previews it read-only, and "Restore" loads it into the editor. A ✓ in the problem picker marks solved problems.
+- **Solved:** set when all test cases pass. Test cases arrive in M2, so M1.5 ships the API plus a client `markSolved(slug)` hook, and M2 calls it.
+- **Deploy (later step):** `deploy/` with Dockerfile, compose (api + postgres + static web), Caddy site file, and backup to R2 like Perch. Not part of M1.5.
+
+## Delegation
+Opus: plan, trace-engine design, final review. Sonnet: build each milestone from this file. Haiku: seeding problem JSON files.

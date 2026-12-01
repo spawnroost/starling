@@ -1,0 +1,167 @@
+/* Design tokens. Every component uses these variables, never raw colours. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* surfaces */
+  --bg-app: #14161b;
+  --bg-panel: #1a1d23;
+  --bg-sunken: #111317;
+  --bg-elevated: #21252d;
+  --bg-hover: rgb(255 255 255 / 0.05);
+  --bg-active: rgb(255 255 255 / 0.09);
+  --overlay: rgb(0 0 0 / 0.5);
+
+  /* borders */
+  --border: #272b33;
+  --border-strong: #353a45;
+  --border-focus: #74ade8;
+
+  /* text */
+  --text: #dde1e8;
+  --text-muted: #9099a8;
+  --text-faint: #636c7b;
+  --text-on-accent: #0f1218;
+
+  /* accent */
+  --accent: #74ade8;
+  --accent-hover: #8dbcee;
+  --accent-soft: rgb(116 173 232 / 0.14);
+
+  /* semantic (shared by every renderer) */
+  --c-pointer-1: #74ade8;
+  --c-pointer-2: #e5a06c;
+  --c-pointer-3: #b98ae0;
+  --c-pointer-4: #6fc7a5;
+  --c-pointer-5: #e27fb0;
+  --c-pointer-6: #b6cd6a;
+  --c-active: #e5c07b;
+  --c-visited: #5b6577;
+  --c-frontier: #c690e8;
+  --c-window: #74ade8;
+  --c-success: #98c379;
+  --c-error: #e46e78;
+  --c-warning: #e5c07b;
+  --window-fill: rgb(116 173 232 / 0.12);
+  --window-line: rgb(116 173 232 / 0.55);
+  --error-fill: rgb(228 110 120 / 0.1);
+  --glow: rgb(229 192 123 / 0.55);
+  --step-line: rgb(116 173 232 / 0.1);
+
+  /* syntax */
+  --syn-keyword: #c792ea;
+  --syn-string: #a5d68a;
+  --syn-number: #e5a06c;
+  --syn-comment: #5d6676;
+  --syn-fn: #74ade8;
+  --syn-prop: #e0a3a8;
+  --syn-type: #e5c07b;
+  --syn-op: #9aa6b8;
+
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45), 0 0 0 1px var(--border-strong);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-app: #f4f5f7;
+  --bg-panel: #ffffff;
+  --bg-sunken: #eceef2;
+  --bg-elevated: #ffffff;
+  --bg-hover: rgb(15 20 30 / 0.05);
+  --bg-active: rgb(15 20 30 / 0.09);
+  --overlay: rgb(20 24 32 / 0.35);
+
+  --border: #e1e4ea;
+  --border-strong: #cdd2db;
+  --border-focus: #2f6fd0;
+
+  --text: #1c2029;
+  --text-muted: #5a6373;
+  --text-faint: #8b93a2;
+  --text-on-accent: #ffffff;
+
+  --accent: #2f6fd0;
+  --accent-hover: #2760b8;
+  --accent-soft: rgb(47 111 208 / 0.1);
+
+  --c-pointer-1: #2f6fd0;
+  --c-pointer-2: #c2631f;
+  --c-pointer-3: #8a4fc4;
+  --c-pointer-4: #1f8f6a;
+  --c-pointer-5: #c33f86;
+  --c-pointer-6: #7a9a1f;
+  --c-active: #b88a12;
+  --c-visited: #98a1b2;
+  --c-frontier: #9b4fd0;
+  --c-window: #2f6fd0;
+  --c-success: #3d8f3a;
+  --c-error: #cc3a47;
+  --c-warning: #b88a12;
+  --window-fill: rgb(47 111 208 / 0.09);
+  --window-line: rgb(47 111 208 / 0.5);
+  --error-fill: rgb(204 58 71 / 0.08);
+  --glow: rgb(184 138 18 / 0.5);
+  --step-line: rgb(47 111 208 / 0.08);
+
+  --syn-keyword: #8a4fc4;
+  --syn-string: #3d8f3a;
+  --syn-number: #c2631f;
+  --syn-comment: #939bab;
+  --syn-fn: #2f6fd0;
+  --syn-prop: #b0475a;
+  --syn-type: #9a7410;
+  --syn-op: #5a6373;
+
+  --shadow-pop: 0 8px 24px rgb(20 24 32 / 0.16), 0 0 0 1px var(--border-strong);
+}
+
+:root {
+  /* spacing (4px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* radius */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-full: 999px;
+
+  /* type scale */
+  --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+
+  /* motion */
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-slow: 360ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* sizing */
+  --control-sm: 24px;
+  --control-md: 28px;
+  --header-h: 44px;
+  --cell: 40px;
+}
+
+html { font-variant-ligatures: none; }
+code, kbd, .cm-content, input { font-variant-ligatures: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+    --dur-slow: 0ms;
+  }
+}

@@ -1,0 +1,67 @@
+import { BarChart3, Moon, Sun } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { IconButton, Select, TooltipProvider } from '../design';
+import { allProblems, findProblem } from '../problems';
+import { AccountMenu } from './AccountMenu';
+import { Progress } from './Progress';
+import { SignInDialog } from './SignInDialog';
+import { store } from './storage';
+import { GUEST_LOCK, startSync, useSync } from './sync';
+import { Workspace } from './Workspace';
+import './app.css';
+
+export function App() {
+  const [slug, setSlug] = useState(() => findProblem(store.problem() ?? '').slug);
+  const [theme, setTheme] = useState<string>(() => store.theme() ?? 'dark');
+  const [view, setView] = useState<'work' | 'progress'>('work');
+  const [signIn, setSignIn] = useState(false);
+  const { solved, user, pullRev, ready } = useSync();
+  const problem = findProblem(slug);
+
+  useEffect(() => startSync(), []);
+  useEffect(() => {
+    if (!user) setView('work');
+  }, [user]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    store.saveTheme(theme);
+  }, [theme]);
+
+  return (
+    <TooltipProvider>
+      <div className="app">
+        <header className="header">
+          <div className="brand">
+            <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden>
+              <rect width="16" height="16" rx="4" fill="var(--accent)" />
+              <rect x="3" y="8" width="3" height="5" rx="1" fill="var(--text-on-accent)" />
+              <rect x="6.5" y="5" width="3" height="8" rx="1" fill="var(--text-on-accent)" />
+              <rect x="10" y="3" width="3" height="10" rx="1" fill="var(--text-on-accent)" />
+            </svg>
+            <span>Starling</span>
+          </div>
+          <span className="header__sep" />
+          <Select
+            label="Problem"
+            value={slug}
+            onChange={(s) => {
+              setSlug(s);
+              store.saveProblem(s);
+            }}
+            options={allProblems.map((p) => ({ value: p.slug, label: p.title, hint: p.difficulty, mark: solved.has(p.slug) }))}
+          />
+          <div className="header__right">
+            <IconButton label="Progress" icon={<BarChart3 />} lockedReason={user ? undefined : GUEST_LOCK} onClick={() => setView(view === 'progress' ? 'work' : 'progress')} />
+            <IconButton label={theme === 'dark' ? 'Light theme' : 'Dark theme'} icon={theme === 'dark' ? <Sun /> : <Moon />} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
+            <AccountMenu onProgress={() => setView('progress')} />
+          </div>
+        </header>
+        <main className="main">
+          {!ready ? null : view === 'progress' && user ? <Progress onBack={() => setView('work')} onSignIn={() => setSignIn(true)} /> : <Workspace key={`${problem.slug}:${pullRev}`} problem={problem} onSignIn={() => setSignIn(true)} />}
+        </main>
+        {signIn && <SignInDialog onClose={() => setSignIn(false)} />}
+      </div>
+    </TooltipProvider>
+  );
+}

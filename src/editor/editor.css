@@ -1,0 +1,6 @@
+.editor { height: 100%; min-height: 0; }
+.editor .cm-editor { height: 100%; }
+.cm-stepline { background: var(--step-line); box-shadow: inset 2px 0 0 var(--accent); }
+.cm-errtext { text-decoration: underline wavy var(--c-error) 1px; text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.cm-errline { display: flex; align-items: flex-start; gap: 8px; margin: 2px 12px 4px 44px; padding: 5px 10px; border-radius: var(--radius-md); background: var(--error-fill); border: 1px solid color-mix(in srgb, var(--c-error) 35%, transparent); color: var(--c-error); font: 500 12px/1.5 var(--font-ui); }
+.cm-errline__dot { flex: none; width: 6px; height: 6px; margin-top: 7px; border-radius: 50%; background: var(--c-error); }

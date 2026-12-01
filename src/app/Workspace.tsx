@@ -1,0 +1,162 @@
+import { MotionConfig } from 'framer-motion';
+import { AlertTriangle, History, RotateCcw, WandSparkles } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Group, Panel as ResizePanel, Separator } from 'react-resizable-panels';
+import { IconButton, Panel } from '../design';
+import { Editor } from '../editor/Editor';
+import { useLiveTrace } from '../engine/useLiveTrace';
+import { Player } from '../player/Player';
+import { usePlayer } from '../player/usePlayer';
+import type { Problem } from '../problems';
+import { Visualizer } from '../viz/Visualizer';
+import { HistoryDrawer } from './HistoryDrawer';
+import { store } from './storage';
+import { GUEST_LOCK, useSync } from './sync';
+
+function useHotkeys(p: ReturnType<typeof usePlayer>) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('.cm-editor, input, textarea, select, [role="slider"], [contenteditable="true"], [role="listbox"]')) return;
+      if (e.key === ' ' || e.code === 'Space') {
+        if (el?.closest('button')) return; // native activation toggles it already
+        e.preventDefault();
+        p.toggle();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        p.step(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        p.step(1);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [p]);
+}
+
+export function Workspace({ problem, onSignIn }: { problem: Problem; onSignIn: () => void }) {
+  const { user } = useSync();
+  const [code, setCode] = useState(() => store.code(problem.slug) ?? problem.code);
+  const [args, setArgs] = useState(() => store.args(problem.slug) ?? problem.args);
+  const live = useLiveTrace(code, args);
+  const trace = live.shown;
+  const player = usePlayer(trace?.steps.length ?? 0);
+  useHotkeys(player);
+  // Live mode: every fresh run shows its final state, so what you just typed is visible right away.
+  const { toEnd } = player;
+  useEffect(() => toEnd(), [trace, toEnd]);
+
+  const onCode = useCallback(
+    (v: string) => {
+      setCode(v);
+      store.saveCode(problem.slug, v);
+    },
+    [problem.slug],
+  );
+  const onArgs = (v: string) => {
+    setArgs(v);
+    store.saveArgs(problem.slug, v);
+  };
+  // Prettier is loaded only when the button is pressed, so it stays out of the main bundle.
+  const format = async () => {
+    const [prettier, babel, estree] = await Promise.all([
+      import('prettier/standalone'),
+      import('prettier/plugins/babel'),
+      import('prettier/plugins/estree'),
+    ]);
+    try {
+      const out = await prettier.format(code, { parser: 'babel', plugins: [babel, estree], tabWidth: 2, singleQuote: true, printWidth: 90 });
+      if (out !== code) onCode(out);
+    } catch {
+      // Code doesn't parse yet: leave it as is; the error is already shown under the line.
+    }
+  };
+
+  const reset = () => {
+    onCode(problem.code);
+    onArgs(problem.args);
+  };
+  const [history, setHistory] = useState(false);
+
+  const err = live.latest?.error;
+  const edited = code !== problem.code || args !== problem.args;
+  const editorError = useMemo(() => (err?.line ? { line: err.line, message: err.message } : null), [err]);
+  const activeLine = !live.stale && trace?.steps[player.index] ? trace.steps[player.index].line : null;
+  const argsBad = err?.kind === 'args';
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <Group orientation="horizontal" className="split">
+        <ResizePanel defaultSize="46%" minSize="26%">
+          <Panel
+            title={
+              <span className="ptitle">
+                {problem.title}
+                {problem.difficulty && <span className={`badge badge--${problem.difficulty.toLowerCase()}`}>{problem.difficulty}</span>}
+              </span>
+            }
+            actions={
+              <>
+                <IconButton size="sm" label="History" icon={<History />} lockedReason={user ? undefined : GUEST_LOCK} onClick={() => setHistory(true)} />
+                <IconButton size="sm" label="Format code" icon={<WandSparkles />} onClick={format} />
+                <IconButton size="sm" label="Reset to starter code" icon={<RotateCcw />} onClick={reset} disabled={!edited} />
+              </>
+            }
+          >
+            <div className="editor-pane">
+              <p className="desc">{problem.description}</p>
+              {!user && (
+                <p className="guestnote">
+                  Not signed in: your code is kept only for this tab. Sign in to save it. <button type="button" onClick={onSignIn}>Sign in</button>
+                </p>
+              )}
+              <div className="editor-pane__cm">
+                <Editor value={code} onChange={onCode} activeLine={activeLine} error={editorError} />
+              </div>
+            </div>
+          </Panel>
+        </ResizePanel>
+        <Separator className="sep" />
+        <ResizePanel defaultSize="54%" minSize="30%">
+          <Panel
+            title="Visualization"
+            actions={trace?.fn ? <span className="fnsig">{trace.fn}({trace.params.join(', ')})</span> : null}
+            footer={
+              <>
+                <div className={`argsbar${argsBad ? ' argsbar--bad' : ''}`}>
+                  <label htmlFor="args">Input</label>
+                  <input id="args" spellCheck={false} autoComplete="off" value={args} onChange={(e) => onArgs(e.target.value)} placeholder={trace?.params.length ? trace.params.map((p) => `${p} = …`).join(', ') : 'name = value, …'} />
+                </div>
+                <Player p={player} />
+              </>
+            }
+          >
+            <div className="viz-scroll">
+              {err && (
+                <div className="banner" role="status">
+                  <AlertTriangle />
+                  <span>{err.message}</span>
+                  {live.stale && <em>showing last valid run</em>}
+                </div>
+              )}
+              <Visualizer trace={trace} index={player.index} dim={live.stale} />
+            </div>
+          </Panel>
+        </ResizePanel>
+      </Group>
+      {history && user && (
+        <HistoryDrawer
+          slug={problem.slug}
+          title={problem.title}
+          onClose={() => setHistory(false)}
+          onRestore={(a) => {
+            onCode(a.code);
+            onArgs(a.args);
+          }}
+        />
+      )}
+    </MotionConfig>
+  );
+}

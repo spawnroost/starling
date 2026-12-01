@@ -1,0 +1,154 @@
+import type { Composite, Hints, SVal, Step, Trace } from '../engine/types';
+import { changedPaths, changedVars, keyStr } from './diff';
+import { indexStep, isComposite, resolve } from './values';
+
+export const POINTER_NAMES = /^(i|j|k|l|r|lo|hi|low|high|mid|left|right|start|end|slow|fast|idx|index)$/;
+export const POINTER_COLORS = 6;
+/** Pairs (in priority order) whose span is drawn as a window. */
+const WINDOW_PAIRS: [string, string][] = [['left', 'right'], ['l', 'r'], ['lo', 'hi'], ['low', 'high'], ['start', 'end'], ['i', 'j'], ['slow', 'fast']];
+
+export interface PointerInfo {
+  name: string;
+  index: number;
+  color: number; // 1..POINTER_COLORS
+}
+export interface SeqView {
+  type: 'seq';
+  name: string;
+  id: string;
+  isString: boolean;
+  cells: SVal[]; // primitives (strings are split into chars)
+  truncated: boolean;
+  pointers: PointerInfo[];
+  window?: [number, number];
+  changed: Set<number>;
+}
+export interface TableRow {
+  key: SVal;
+  keyStr: string;
+  value: SVal;
+  changed: boolean;
+}
+export interface TableView {
+  type: 'table';
+  kind: 'map' | 'set' | 'obj';
+  name: string;
+  id: string;
+  rows: TableRow[];
+  truncated: boolean;
+}
+export interface TreeView {
+  type: 'tree';
+  name: string;
+  value: SVal;
+}
+export interface Chip {
+  name: string;
+  value: SVal;
+  color?: number;
+  changed: boolean;
+}
+export interface View {
+  items: (SeqView | TableView | TreeView)[];
+  chips: Chip[];
+  /** pointers that could not be drawn on an array (out of range / no target) */
+  loosePointers: string[];
+}
+
+export const isPointerName = (name: string, hints: Hints) => name in hints.indexOf || POINTER_NAMES.test(name);
+
+/** Stable colour slot per pointer name across the whole trace (order of first appearance). */
+export function pointerColors(trace: Trace): Record<string, number> {
+  const out: Record<string, number> = {};
+  let n = 0;
+  for (const step of trace.steps) {
+    for (const [name, v] of Object.entries(step.vars)) {
+      if (name in out || typeof v !== 'number' || !Number.isInteger(v) || !isPointerName(name, trace.hints)) continue;
+      out[name] = (n++ % POINTER_COLORS) + 1;
+    }
+  }
+  return out;
+}
+
+const flat = (v: SVal): boolean => !isComposite(v);
+const seqLength = (v: SVal): number | null => {
+  if (typeof v === 'string') return v.length;
+  if (isComposite(v) && v.k === 'arr' && v.v.every((x) => flat(x) || (isComposite(x) && x.k === 'trunc'))) return v.v.length;
+  return null;
+};
+
+export function buildView(trace: Trace, stepIndex: number, colors: Record<string, number> = pointerColors(trace)): View {
+  const step: Step | undefined = trace.steps[stepIndex];
+  const view: View = { items: [], chips: [], loosePointers: [] };
+  if (!step) return view;
+  const prev = trace.steps[stepIndex - 1];
+  const idx = indexStep(step);
+  const changed = changedPaths(prev, step);
+  const changedPrims = changedVars(prev, step);
+  const hints = trace.hints;
+  const vars: [string, SVal][] = Object.entries(step.vars).map(([k, v]) => [k, resolve(v, idx)]);
+
+  // sequences: flat arrays always; strings only when something indexes them
+  const hintTargets = new Set(Object.values(hints.indexOfAll).flat());
+  const seqs = new Map<string, SeqView>();
+  for (const [name, v] of vars) {
+    if (typeof v === 'string' ? hintTargets.has(name) && v.length > 0 : seqLength(v) !== null) {
+      const isString = typeof v === 'string';
+      const comp = isString ? undefined : (v as Extract<Composite, { k: 'arr' }>);
+      const cells = isString ? Array.from(v as string) : comp!.v.filter((x) => !(isComposite(x) && x.k === 'trunc'));
+      const id = comp ? comp.id : `str:${name}`;
+      const ch = new Set<number>();
+      if (comp) cells.forEach((_, i) => changed.has(`${comp.id}:${i}`) && ch.add(i));
+      else if (prev && prev.vars[name] !== v) cells.forEach((c, i) => typeof prev.vars[name] === 'string' && Array.from(prev.vars[name] as string)[i] !== c && ch.add(i));
+      seqs.set(name, { type: 'seq', name, id, isString, cells, truncated: !!comp && comp.v.length > cells.length, pointers: [], changed: ch });
+    }
+  }
+
+  // pointers: integers (hinted or conventionally named) that land inside a sequence
+  const drawn = new Set<string>();
+  for (const [name, v] of vars) {
+    if (typeof v !== 'number' || !Number.isInteger(v) || !isPointerName(name, hints)) continue;
+    const candidates = [...(hints.indexOfAll[name] ?? [])];
+    if (!(name in hints.indexOf)) candidates.push(...seqs.keys());
+    const target = candidates.map((c) => seqs.get(c)).find((s) => s && v >= 0 && v < s.cells.length);
+    if (target) {
+      target.pointers.push({ name, index: v, color: colors[name] ?? 1 });
+      drawn.add(name);
+    } else view.loosePointers.push(name);
+  }
+  for (const s of seqs.values()) {
+    const byName = new Map(s.pointers.map((p) => [p.name, p]));
+    const pair = WINDOW_PAIRS.find(([a, b]) => byName.has(a) && byName.has(b));
+    const two = pair ? [byName.get(pair[0])!, byName.get(pair[1])!] : s.pointers.filter((p) => p.name !== 'mid').slice(0, 2);
+    if (two.length === 2) s.window = [Math.min(two[0].index, two[1].index), Math.max(two[0].index, two[1].index)];
+  }
+  view.items.push(...seqs.values());
+
+  // tables and trees
+  const tables: TableView[] = [];
+  const trees: TreeView[] = [];
+  for (const [name, v] of vars) {
+    if (seqs.has(name) || !isComposite(v)) continue;
+    if (v.k === 'map') {
+      tables.push({ type: 'table', kind: 'map', name, id: v.id, truncated: false, rows: v.v.map(([k, val]) => ({ key: k, keyStr: keyStr(k), value: val, changed: changed.has(`${v.id}:${keyStr(k)}`) })) });
+    } else if (v.k === 'set') {
+      tables.push({ type: 'table', kind: 'set', name, id: v.id, truncated: false, rows: v.v.map((m) => ({ key: m, keyStr: keyStr(m), value: undefined, changed: changed.has(`${v.id}:${keyStr(m)}`) })) });
+    } else if (v.k === 'obj' && Object.values(v.v).every((x) => !isComposite(x)) && !looksLikeNode(v.v)) {
+      tables.push({ type: 'table', kind: 'obj', name, id: v.id, truncated: false, rows: Object.entries(v.v).map(([k, val]) => ({ key: k, keyStr: k, value: val, changed: changed.has(`${v.id}:${k}`) })) });
+    } else if (v.k === 'ref' || v.k === 'trunc') {
+      view.chips.push({ name, value: v, changed: false });
+    } else {
+      trees.push({ type: 'tree', name, value: v });
+    }
+  }
+  view.items.push(...tables, ...trees);
+
+  // primitives as chips (pointer integers keep their colour)
+  for (const [name, v] of vars) {
+    if (isComposite(v) || seqs.has(name)) continue;
+    view.chips.push({ name, value: v, color: drawn.has(name) || colors[name] ? colors[name] : undefined, changed: changedPrims.has(name) });
+  }
+  return view;
+}
+
+const looksLikeNode = (o: Record<string, SVal>) => 'next' in o || 'left' in o || 'right' in o || 'children' in o;
