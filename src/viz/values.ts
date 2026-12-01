@@ -70,3 +70,26 @@ export function toPlain(v: SVal): unknown {
       return undefined;
   }
 }
+
+/** Compact form for inline substitution: "abc…", 5, [8], {3}, Map(2). */
+export function shortVal(v: SVal, idx?: Map<string, Composite>, maxStr = 10): string {
+  const r = idx ? resolve(v, idx) : v;
+  if (typeof r === 'string') return JSON.stringify(r.length > maxStr ? r.slice(0, maxStr - 1) + '…' : r);
+  if (!isComposite(r)) return r === undefined ? 'undefined' : String(r);
+  switch (r.k) {
+    case 'arr': {
+      const n = r.v.filter((x) => !(isComposite(x) && x.k === 'trunc')).length;
+      return r.v.length > n ? `[${n}+]` : `[${n}]`;
+    }
+    case 'obj':
+      return `{${Object.keys(r.v).length}}`;
+    case 'map':
+      return `Map(${r.v.length})`;
+    case 'set':
+      return `Set(${r.v.length})`;
+    default:
+      return '↻';
+  }
+}
+
+export const isTruthy = (v: SVal): boolean => (isComposite(v) ? true : !!v);

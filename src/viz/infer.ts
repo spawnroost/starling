@@ -1,5 +1,7 @@
 import type { Composite, Hints, SVal, Step, Trace } from '../engine/types';
 import { changedPaths, changedVars, keyStr } from './diff';
+import { prevInFrame } from './frames';
+import { classifyPair } from './roles';
 import { indexStep, isComposite, resolve } from './values';
 
 export const POINTER_NAMES = /^(i|j|k|l|r|lo|hi|low|high|mid|left|right|start|end|slow|fast|idx|index)$/;
@@ -11,6 +13,8 @@ export interface PointerInfo {
   name: string;
   index: number;
   color: number; // 1..POINTER_COLORS
+  /** converging pointers: which way this one is heading ('up' = towards higher indexes) */
+  heading?: 'up' | 'down';
 }
 export interface SeqView {
   type: 'seq';
@@ -20,8 +24,13 @@ export interface SeqView {
   cells: SVal[]; // primitives (strings are split into chars)
   truncated: boolean;
   pointers: PointerInfo[];
+  /** sliding-window box (two pointers that both only move forward) */
   window?: [number, number];
+  /** converging pointers: cells outside [lo, hi] are already checked */
+  span?: [number, number];
   changed: Set<number>;
+  /** cells a derived value (e.g. leftChar = input[left]) was just read from -> pointer colour */
+  sourced: Map<number, number>;
 }
 export interface TableRow {
   key: SVal;
@@ -47,6 +56,8 @@ export interface Chip {
   value: SVal;
   color?: number;
   changed: boolean;
+  /** caption for derived values, e.g. "input[left]" */
+  from?: string;
 }
 export interface View {
   items: (SeqView | TableView | TreeView)[];
@@ -78,10 +89,13 @@ const seqLength = (v: SVal): number | null => {
 };
 
 export function buildView(trace: Trace, stepIndex: number, colors: Record<string, number> = pointerColors(trace)): View {
+  return buildViewAt(trace, stepIndex, prevInFrame(trace, stepIndex), colors);
+}
+
+function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, colors: Record<string, number>): View {
   const step: Step | undefined = trace.steps[stepIndex];
   const view: View = { items: [], chips: [], loosePointers: [] };
   if (!step) return view;
-  const prev = trace.steps[stepIndex - 1];
   const idx = indexStep(step);
   const changed = changedPaths(prev, step);
   const changedPrims = changedVars(prev, step);
@@ -100,7 +114,7 @@ export function buildView(trace: Trace, stepIndex: number, colors: Record<string
       const ch = new Set<number>();
       if (comp) cells.forEach((_, i) => changed.has(`${comp.id}:${i}`) && ch.add(i));
       else if (prev && prev.vars[name] !== v) cells.forEach((c, i) => typeof prev.vars[name] === 'string' && Array.from(prev.vars[name] as string)[i] !== c && ch.add(i));
-      seqs.set(name, { type: 'seq', name, id, isString, cells, truncated: !!comp && comp.v.length > cells.length, pointers: [], changed: ch });
+      seqs.set(name, { type: 'seq', name, id, isString, cells, truncated: !!comp && comp.v.length > cells.length, pointers: [], changed: ch, sourced: new Map() });
     }
   }
 
@@ -120,7 +134,16 @@ export function buildView(trace: Trace, stepIndex: number, colors: Record<string
     const byName = new Map(s.pointers.map((p) => [p.name, p]));
     const pair = WINDOW_PAIRS.find(([a, b]) => byName.has(a) && byName.has(b));
     const two = pair ? [byName.get(pair[0])!, byName.get(pair[1])!] : s.pointers.filter((p) => p.name !== 'mid').slice(0, 2);
-    if (two.length === 2) s.window = [Math.min(two[0].index, two[1].index), Math.max(two[0].index, two[1].index)];
+    if (two.length !== 2) continue;
+    const { role, lo, hi } = classifyPair(trace, two[0].name, two[1].name);
+    if (role === 'window') s.window = [Math.min(two[0].index, two[1].index), Math.max(two[0].index, two[1].index)];
+    else if (role === 'converging') {
+      const a = two.find((p) => p.name === lo)!;
+      const b = two.find((p) => p.name === hi)!;
+      s.span = [a.index, b.index];
+      a.heading = 'up';
+      b.heading = 'down';
+    }
   }
   view.items.push(...seqs.values());
 
@@ -146,7 +169,16 @@ export function buildView(trace: Trace, stepIndex: number, colors: Record<string
   // primitives as chips (pointer integers keep their colour)
   for (const [name, v] of vars) {
     if (isComposite(v) || seqs.has(name)) continue;
-    view.chips.push({ name, value: v, color: drawn.has(name) || colors[name] ? colors[name] : undefined, changed: changedPrims.has(name) });
+    const d = hints.derived?.[name];
+    const chip: Chip = { name, value: v, color: drawn.has(name) || colors[name] ? colors[name] : undefined, changed: changedPrims.has(name) };
+    const src = d && seqs.get(d.array);
+    if (d && src) {
+      chip.color = colors[d.index] ?? chip.color;
+      chip.from = `${d.array}[${d.expr}]`;
+      const at = vars.find(([n]) => n === d.index)?.[1];
+      if (chip.changed && typeof at === 'number' && at + d.offset >= 0 && at + d.offset < src.cells.length) src.sourced.set(at + d.offset, colors[d.index] ?? 1);
+    }
+    view.chips.push(chip);
   }
   return view;
 }

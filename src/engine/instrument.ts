@@ -1,5 +1,5 @@
 import * as Babel from '@babel/standalone';
-import type { Hints } from './types';
+import type { Derived, Hints } from './types';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const babel: any = (Babel as any).transform ? Babel : (Babel as any).default;
@@ -40,7 +40,7 @@ function cleanMessage(e: any): { message: string; line?: number } {
  * their value through __ret, and functions maintain a call stack via __enter/__exit.
  */
 export function instrument(source: string): Instrumented {
-  const hints: Hints = { indexOf: {}, indexOfAll: {} };
+  const hints: Hints = { indexOf: {}, indexOfAll: {}, derived: {}, moves: {} };
   let fn: string | undefined;
   let params: string[] = [];
 
@@ -59,6 +59,52 @@ export function instrument(source: string): Instrumented {
       }
       return null;
     };
+
+    const indexOffset = (n: any): number => {
+      if (t.isBinaryExpression(n) && t.isNumericLiteral(n.right) && t.isIdentifier(n.left)) return n.operator === '-' ? -n.right.value : n.right.value;
+      if (t.isBinaryExpression(n) && n.operator === '+' && t.isNumericLiteral(n.left)) return n.left.value;
+      return 0;
+    };
+    const text = (n: any) => source.slice(n.start, n.end);
+    /** `arr[i]`, `arr[i].toLowerCase()`, `s.charAt(i)`, `Number(s[i])`: where does the value come from? */
+    const derivedOf = (init: any): Derived | null => {
+      let n = init;
+      for (let guard = 0; n && guard < 8; guard++) {
+        if (t.isParenthesizedExpression(n) || t.isTSNonNullExpression?.(n)) n = n.expression;
+        else if (t.isMemberExpression(n) && n.computed && t.isIdentifier(n.object)) {
+          const idx = indexVar(n.property);
+          return idx ? { array: n.object.name, index: idx, offset: indexOffset(n.property), expr: text(n.property) } : null;
+        } else if (t.isMemberExpression(n)) n = n.object;
+        else if (t.isCallExpression(n) && t.isMemberExpression(n.callee)) {
+          const c = n.callee;
+          if (t.isIdentifier(c.object) && !c.computed && t.isIdentifier(c.property) && INDEX_METHODS.has(c.property.name)) {
+            const idx = indexVar(n.arguments[0]);
+            return idx ? { array: c.object.name, index: idx, offset: indexOffset(n.arguments[0]), expr: text(n.arguments[0]) } : null;
+          }
+          n = c.object;
+        } else if (t.isCallExpression(n) && t.isIdentifier(n.callee) && ['Number', 'String', 'parseInt', 'parseFloat', 'Boolean'].includes(n.callee.name)) n = n.arguments[0];
+        else return null;
+      }
+      return null;
+    };
+    const addDerived = (name: string, init: any) => {
+      if (name in hints.derived!) return;
+      const d = derivedOf(init);
+      if (d) hints.derived![name] = d;
+    };
+    const addMove = (name: string, dir: 'up' | 'down') => {
+      const m = (hints.moves![name] ??= { up: false, down: false });
+      m[dir] = true;
+    };
+    const condMeta = (kind: string, test: any, extra: Record<string, unknown> = {}) => {
+      const line = test.loc.start.line;
+      const meta: Record<string, unknown> = { line, kind, ...extra };
+      if (test.loc.end.line === line) meta.range = [test.loc.start.column, test.loc.end.column];
+      return t.valueToNode(meta);
+    };
+    /** __c(meta, test, thunk?): evaluates to the test's value and reports it as a step (thunk) or with the next step. */
+    const condCall = (kind: string, test: any, scope: any, withStep: boolean, extra?: Record<string, unknown>) =>
+      t.callExpression(t.identifier('__c'), [condMeta(kind, test, extra), test, ...(withStep ? [thunk(scope, test.start)] : [])]);
 
     const visibleNames = (scope: any, pos: number): string[] => {
       const all = scope.getAllBindings();
@@ -102,22 +148,64 @@ export function instrument(source: string): Instrumented {
       visitor: {
         Program: {
           enter(path: any) {
+            // Entry point = a top-level function that no other function calls (helpers like isChar() are
+            // called by the main one). Ties keep source order, so a lone function still works as before.
+            const cands: { name: string; params: string[] }[] = [];
             for (const stmt of path.node.body) {
-              if (t.isFunctionDeclaration(stmt) && stmt.id) {
-                fn = stmt.id.name;
-                params = paramNames(stmt.params);
-                break;
-              }
-              if (t.isVariableDeclaration(stmt)) {
-                const d = stmt.declarations[0];
-                if (d && t.isIdentifier(d.id) && (t.isFunctionExpression(d.init) || t.isArrowFunctionExpression(d.init))) {
-                  fn = d.id.name;
-                  params = paramNames(d.init.params);
-                  break;
+              if (t.isFunctionDeclaration(stmt) && stmt.id) cands.push({ name: stmt.id.name, params: paramNames(stmt.params) });
+              else if (t.isVariableDeclaration(stmt)) {
+                for (const d of stmt.declarations) {
+                  if (t.isIdentifier(d.id) && (t.isFunctionExpression(d.init) || t.isArrowFunctionExpression(d.init)))
+                    cands.push({ name: d.id.name, params: paramNames(d.init.params) });
                 }
               }
             }
+            const names = new Set(cands.map((c) => c.name));
+            const calledByOthers = new Set<string>();
+            path.traverse({
+              CallExpression(p: any) {
+                const callee = p.node.callee;
+                if (!t.isIdentifier(callee) || !names.has(callee.name)) return;
+                // Which top-level function is this call inside? Self-recursion doesn't make it a helper.
+                const top = p.findParent((q: any) => q.parentPath?.isProgram());
+                let owner: string | undefined;
+                if (t.isFunctionDeclaration(top?.node)) owner = top.node.id?.name;
+                else if (t.isVariableDeclaration(top?.node)) {
+                  const decl = p.findParent((q: any) => q.isVariableDeclarator() && q.parentPath === top);
+                  owner = decl && t.isIdentifier(decl.node.id) ? decl.node.id.name : undefined;
+                }
+                if (owner !== callee.name) calledByOthers.add(callee.name);
+              },
+            });
+            const pick = cands.find((c) => !calledByOthers.has(c.name)) ?? cands[0];
+            if (pick) {
+              fn = pick.name;
+              params = pick.params;
+            }
           },
+        },
+        VariableDeclarator(path: any) {
+          const { id, init } = path.node;
+          if (t.isIdentifier(id) && init) addDerived(id.name, init);
+        },
+        AssignmentExpression(path: any) {
+          const { left, right, operator } = path.node;
+          if (!t.isIdentifier(left)) return;
+          if (operator === '=') {
+            addDerived(left.name, right);
+            if (t.isBinaryExpression(right) && (right.operator === '+' || right.operator === '-') && (t.isNumericLiteral(right.right) || t.isNumericLiteral(right.left)))
+              addMove(left.name, right.operator === '+' ? 'up' : 'down');
+          } else if (operator === '+=') addMove(left.name, 'up');
+          else if (operator === '-=') addMove(left.name, 'down');
+        },
+        UpdateExpression(path: any) {
+          const { argument, operator } = path.node;
+          if (t.isIdentifier(argument)) addMove(argument.name, operator === '++' ? 'up' : 'down');
+        },
+        ConditionalExpression(path: any) {
+          const n = path.node;
+          if (!n.test.loc || !path.getFunctionParent()) return;
+          n.test = condCall('ternary', n.test, path.scope, false);
         },
         MemberExpression(path: any) {
           const { object, property, computed } = path.node;
@@ -133,6 +221,8 @@ export function instrument(source: string): Instrumented {
           }
         },
         IfStatement(path: any) {
+          const test = path.node.test;
+          if (test.loc && path.getFunctionParent()) path.node.test = condCall('if', test, path.scope, true, { hasElse: !!path.node.alternate });
           blockify(path.node, 'consequent');
           const alt = path.node.alternate;
           if (alt && !t.isBlockStatement(alt) && !t.isIfStatement(alt)) blockify(path.node, 'alternate');
@@ -140,19 +230,18 @@ export function instrument(source: string): Instrumented {
         ForStatement(path: any) {
           const n = path.node;
           blockify(n, 'body');
-          const line = (n.test ?? n).loc.start.line;
-          const call = snapCall(line, path.scope, n.test ? n.test.start : n.body.start);
-          n.test = t.sequenceExpression([call, n.test ?? t.booleanLiteral(true)]);
+          if (n.test) n.test = condCall('loop', n.test, path.scope, true);
+          else n.test = t.sequenceExpression([snapCall(n.loc.start.line, path.scope, n.body.start), t.booleanLiteral(true)]);
         },
         WhileStatement(path: any) {
           const n = path.node;
           blockify(n, 'body');
-          n.test = t.sequenceExpression([snapCall(n.test.loc.start.line, path.scope, n.test.start), n.test]);
+          n.test = condCall('loop', n.test, path.scope, true);
         },
         DoWhileStatement(path: any) {
           const n = path.node;
           blockify(n, 'body');
-          n.test = t.sequenceExpression([snapCall(n.test.loc.start.line, path.scope, n.test.start), n.test]);
+          n.test = condCall('loop', n.test, path.scope, true);
         },
         'ForInStatement|ForOfStatement'(path: any) {
           const n = path.node;
@@ -175,7 +264,11 @@ export function instrument(source: string): Instrumented {
             const inner = t.blockStatement(n.body.body, n.body.directives);
             inner.body.unshift(t.expressionStatement(snapCall(line, path.scope, n.body.start + 1)));
             n.body = t.blockStatement([
-              t.expressionStatement(t.callExpression(t.identifier('__enter'), [t.stringLiteral(fnName(path)), t.numericLiteral(line)])),
+              t.expressionStatement(t.callExpression(t.identifier('__enter'), [
+                t.stringLiteral(fnName(path)),
+                t.numericLiteral(line),
+                t.arrayExpression(paramNames(n.params).map((p) => (p === '_' ? t.identifier('undefined') : t.identifier(p)))),
+              ])),
               t.tryStatement(inner, null, t.blockStatement([t.expressionStatement(t.callExpression(t.identifier('__exit'), []))])),
             ]);
           },

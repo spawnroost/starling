@@ -25,6 +25,8 @@ button, input { font: inherit; color: inherit; }
 
 .editor-pane { display: flex; flex-direction: column; height: 100%; }
 .desc { margin: 0; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: var(--text-sm); line-height: 1.55; flex: none; }
+.mismatch { display: flex; align-items: center; gap: 6px; margin: 0; padding: 5px var(--space-4); border-bottom: 1px solid var(--border); color: var(--text-faint); font-size: var(--text-xs); line-height: 1.4; flex: none; }
+.mismatch svg { width: 13px; height: 13px; flex: none; color: var(--c-warning); }
 .guestnote { margin: 0; padding: 5px var(--space-4); border-bottom: 1px solid var(--border); color: var(--text-faint); font-size: var(--text-xs); line-height: 1.4; flex: none; }
 .guestnote button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 .guestnote button:hover { text-decoration: underline; }

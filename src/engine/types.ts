@@ -17,6 +17,19 @@ export type Composite = Exclude<SVal, null | undefined | boolean | number | stri
 export interface Frame {
   fn: string;
   line: number;
+  /** short display forms of the call's arguments ("a", 5, [8], {3}) */
+  args?: string[];
+}
+
+/** A test that was just evaluated (if / loop / ternary): which line, and what it came to. */
+export interface Cond {
+  line: number;
+  value: SVal;
+  kind: 'if' | 'loop' | 'ternary';
+  /** if-statements: whether an else branch exists */
+  hasElse?: boolean;
+  /** [from, to) columns of the test expression within its line (single-line tests only) */
+  range?: [number, number];
 }
 
 export interface Step {
@@ -24,6 +37,18 @@ export interface Step {
   vars: Record<string, SVal>;
   stack: Frame[];
   ret?: SVal;
+  cond?: Cond;
+}
+
+/** `leftChar = input[left].toLowerCase()`: a variable whose value is read out of an array/string cell. */
+export interface Derived {
+  array: string;
+  /** the index variable (pointer) */
+  index: string;
+  /** constant added to the index variable (`arr[i + 1]` -> 1) */
+  offset: number;
+  /** source text of the index expression, for captions */
+  expr: string;
 }
 
 export interface Hints {
@@ -31,6 +56,10 @@ export interface Hints {
   indexOf: Record<string, string>;
   /** index variable -> every array/string it indexes (in source order) */
   indexOfAll: Record<string, string[]>;
+  /** variables derived from array cells (see Derived) */
+  derived?: Record<string, Derived>;
+  /** which directions each variable is stepped in by the code (`i++`, `j -= 1`) */
+  moves?: Record<string, { up: boolean; down: boolean }>;
 }
 
 export type ErrorKind = 'syntax' | 'runtime' | 'limit' | 'timeout' | 'args' | 'nofunction';
@@ -49,7 +78,9 @@ export interface Trace {
   returned: boolean;
   result?: SVal;
   error?: TraceError;
+  /** the source this trace was made from (so the "what just ran" line matches the steps) */
+  source?: string;
 }
 
 export const MAX_STEPS = 5000;
-export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {} });
+export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {}, derived: {}, moves: {} });

@@ -1,5 +1,5 @@
 import { MotionConfig } from 'framer-motion';
-import { AlertTriangle, History, RotateCcw, WandSparkles } from 'lucide-react';
+import { AlertTriangle, History, Info, RotateCcw, WandSparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Group, Panel as ResizePanel, Separator } from 'react-resizable-panels';
 import { IconButton, Panel } from '../design';
@@ -10,6 +10,7 @@ import { usePlayer } from '../player/usePlayer';
 import type { Problem } from '../problems';
 import { Visualizer } from '../viz/Visualizer';
 import { HistoryDrawer } from './HistoryDrawer';
+import { mismatchesProblem } from './mismatch';
 import { store } from './storage';
 import { GUEST_LOCK, useSync } from './sync';
 
@@ -85,6 +86,7 @@ export function Workspace({ problem, onSignIn }: { problem: Problem; onSignIn: (
   const editorError = useMemo(() => (err?.line ? { line: err.line, message: err.message } : null), [err]);
   const activeLine = !live.stale && trace?.steps[player.index] ? trace.steps[player.index].line : null;
   const argsBad = err?.kind === 'args';
+  const mismatch = mismatchesProblem(problem, trace);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -107,6 +109,12 @@ export function Workspace({ problem, onSignIn }: { problem: Problem; onSignIn: (
           >
             <div className="editor-pane">
               <p className="desc">{problem.description}</p>
+              {mismatch && (
+                <p className="mismatch" role="note">
+                  <Info aria-hidden />
+                  This code doesn't match the selected problem: running it on the current input.
+                </p>
+              )}
               {!user && (
                 <p className="guestnote">
                   Not signed in: your code is kept only for this tab. Sign in to save it. <button type="button" onClick={onSignIn}>Sign in</button>

@@ -31,7 +31,9 @@ describe('seed problems', () => {
     expect(colors.left).not.toBe(colors.right);
     const seq = views[views.length - 2].items.find((i) => i.type === 'seq') as SeqView;
     expect(seq.name).toBe('numbers');
-    expect(seq.window).toBeDefined();
+    // left/right close in on each other: no window box, the live range is drawn instead
+    expect(seq.window).toBeUndefined();
+    expect(seq.span).toBeDefined();
   });
 
   it('valid-palindrome: i/j pointers over the string', () => {

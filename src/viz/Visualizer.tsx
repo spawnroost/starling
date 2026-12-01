@@ -1,45 +1,49 @@
 import { LayoutGroup } from 'framer-motion';
 import { useMemo } from 'react';
 import type { Trace } from '../engine/types';
-import { Chips, SeqCard, TableCard, TreeCard, Value } from './Renderers';
+import { Chips, SeqCard, TableCard, TreeCard } from './Renderers';
+import { Crumbs, WhatRan } from './WhatRan';
+import { explainStep } from './explain';
+import { helperContext } from './frames';
 import { buildView, pointerColors } from './infer';
+import type { Chip } from './infer';
 import './viz.css';
 
 export function Visualizer({ trace, index, dim }: { trace: Trace | null; index: number; dim?: boolean }) {
   const colors = useMemo(() => (trace ? pointerColors(trace) : {}), [trace]);
-  const view = useMemo(() => (trace ? buildView(trace, index, colors) : null), [trace, index, colors]);
+  const ctx = useMemo(() => (trace ? helperContext(trace, index) : null), [trace, index]);
+  // inside a helper the main function's picture stays (dimmed); the helper's own variables go in a small inset
+  const shownIndex = ctx?.inHelper ? ctx.mainIndex : index;
+  const view = useMemo(() => (trace ? buildView(trace, shownIndex, colors) : null), [trace, shownIndex, colors]);
+  const ex = useMemo(() => (trace ? explainStep(trace, index, colors) : null), [trace, index, colors]);
   const step = trace?.steps[index];
+  const locals = useMemo<Chip[]>(
+    () => (ctx?.inHelper && step ? Object.entries(step.vars).map(([name, value]) => ({ name, value, color: colors[name], changed: false })) : []),
+    [ctx, step, colors],
+  );
 
   if (!trace || !view || !step) {
     return <div className="viz__empty">{trace?.error ? 'Nothing to show yet. Fix the error to see the run.' : 'Write a function and the visualization appears here.'}</div>;
   }
-  const last = index === trace.steps.length - 1;
+  const inHelper = !!ctx?.inHelper;
   return (
     <div className={`viz${dim ? ' viz--dim' : ''}`} aria-live="off">
-      <div className="vstrip">
-        <span className="vstrip__pill">line {step.line}</span>
-        {step.stack.length > 0 && (
-          <span className="vstrip__pill" title="call stack">
-            {step.stack.map((f) => f.fn).join(' › ')}
-          </span>
-        )}
-        {'ret' in step && (
-          <span className="vstrip__pill vstrip__pill--ret">
-            return <Value v={step.ret} max={48} />
-          </span>
-        )}
-        {last && trace.returned && !('ret' in step) && (
-          <span className="vstrip__pill vstrip__pill--ret">
-            returned <Value v={trace.result} max={48} />
-          </span>
-        )}
+      {step.stack.length > 1 && <Crumbs step={step} />}
+      {ex && <WhatRan ex={ex} colors={colors} />}
+      {inHelper && (
+        <div className="inset">
+          <span className="inset__title">{ctx!.helper} locals</span>
+          {locals.length ? <Chips chips={locals} stepKey={index} /> : <span className="inset__none">none</span>}
+        </div>
+      )}
+      <div className={`viz__main${inHelper ? ' viz__main--away' : ''}`}>
+        <LayoutGroup>
+          {view.items.map((it) =>
+            it.type === 'seq' ? <SeqCard key={`s:${it.name}`} view={it} stepKey={shownIndex} /> : it.type === 'table' ? <TableCard key={`t:${it.name}`} view={it} stepKey={shownIndex} /> : <TreeCard key={`j:${it.name}`} view={it} />,
+          )}
+          <Chips chips={view.chips} stepKey={shownIndex} />
+        </LayoutGroup>
       </div>
-      <LayoutGroup>
-        {view.items.map((it) =>
-          it.type === 'seq' ? <SeqCard key={`s:${it.name}`} view={it} stepKey={index} /> : it.type === 'table' ? <TableCard key={`t:${it.name}`} view={it} stepKey={index} /> : <TreeCard key={`j:${it.name}`} view={it} />,
-        )}
-        <Chips chips={view.chips} stepKey={index} />
-      </LayoutGroup>
     </div>
   );
 }

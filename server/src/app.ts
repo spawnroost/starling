@@ -1,5 +1,8 @@
 import { and, desc, eq, notInArray, sql } from 'drizzle-orm';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { logger } from 'hono/logger';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Auth } from './auth';
@@ -13,6 +16,7 @@ const { solutions, attempts, solves, activity } = schema;
 
 const MAX_CODE = 64 * 1024;
 const KEEP_ATTEMPTS = 50;
+const MAX_PING_EDITS = 20;
 
 const code = z.string().refine((s) => Buffer.byteLength(s) <= MAX_CODE, 'code too large (max 64 KB)');
 const args = z.string().max(4096);
@@ -20,7 +24,7 @@ const slugParam = z.string().regex(/^[a-z0-9-]{1,80}$/);
 const solutionBody = z.object({ code, args, updatedAt: z.number().int().optional() });
 const attemptBody = z.object({ code, args, passed: z.boolean().nullable().optional() });
 const solveBody = z.object({ code, args });
-const pingBody = z.object({ edits: z.number().int().min(1).max(100).optional() }).optional();
+const pingBody = z.object({ edits: z.number().int().min(1).optional() }).optional();
 
 export interface AppDeps {
   db: Db;
@@ -31,11 +35,59 @@ export interface AppDeps {
 
 type Vars = { Variables: { userId: string } };
 
-export function createApp({ db, auth, problems }: AppDeps) {
+const MAX_BODY = 128 * 1024;
+const IP_LIMIT_PER_MIN = 300;
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+export function createApp({ db, auth, env, problems }: AppDeps) {
   const app = new Hono<Vars>();
   const allow = createRateLimiter();
+  const allowIp = createRateLimiter(IP_LIMIT_PER_MIN);
+  // 'scratch' is the client's free scratch pad, which syncs like a problem.
+  const known = new Set([...problems.map((p) => p.slug), 'scratch']);
 
-  app.get('/api/health', (c) => c.json({ ok: true }));
+  const clientIp = (c: Context): string => {
+    if (env.TRUST_PROXY) {
+      // Caddy appends the real peer address, so the right-most entry is the only one a client cannot forge.
+      const last = c.req.header('x-forwarded-for')?.split(',').pop()?.trim();
+      if (last) return last;
+    }
+    try {
+      return getConnInfo(c).remote.address ?? 'unknown';
+    } catch {
+      return 'unknown'; // no socket (in-process requests, tests)
+    }
+  };
+
+  app.use('*', async (c, next) => (c.req.path === '/api/health' ? next() : logger()(c, next)));
+  app.onError((err, c) => {
+    console.error(`unhandled error on ${c.req.method} ${c.req.path}:`, err);
+    return c.json({ error: 'internal error' }, 500);
+  });
+
+  app.get('/api/health', async (c) => {
+    try {
+      await db.execute(sql`select 1`);
+      return c.json({ ok: true });
+    } catch (err) {
+      console.error('health check failed:', (err as Error).message);
+      return c.json({ ok: false }, 503);
+    }
+  });
+
+  app.use('/api/*', bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: 'payload too large' }, 413) }));
+  app.use('/api/*', async (c, next) => (allowIp(clientIp(c)) ? next() : c.json({ error: 'rate limited' }, 429)));
+
+  // CSRF for our own routes: JSON content type (not sendable by a plain cross-site form) and our own Origin.
+  // better-auth's /api/auth/* does its own origin check.
+  app.use('/api/*', async (c, next) => {
+    if (SAFE_METHODS.has(c.req.method) || c.req.path.startsWith('/api/auth/')) return next();
+    const type = (c.req.header('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (type !== 'application/json') return c.json({ error: 'forbidden' }, 403);
+    if (c.req.header('origin') !== env.WEB_ORIGIN) return c.json({ error: 'forbidden' }, 403);
+    return next();
+  });
+
   app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
 
   // Everything below needs a session.
@@ -51,6 +103,13 @@ export function createApp({ db, auth, problems }: AppDeps) {
     const raw = await c.req.json().catch(() => undefined);
     const r = schema.safeParse(raw);
     return r.success ? r.data : null;
+  };
+  /** 400 for a malformed slug, 404 for one that is not a known problem. */
+  const slugOf = (c: Context<Vars>): { slug: string } | { res: Response } => {
+    const r = slugParam.safeParse(c.req.param('slug'));
+    if (!r.success) return { res: c.json({ error: 'invalid' }, 400) };
+    if (!known.has(r.data)) return { res: c.json({ error: 'unknown problem' }, 404) };
+    return { slug: r.data };
   };
   const tzOf = (c: Context<Vars>) => validTimezone(c.req.header('x-timezone'));
   const today = (c: Context<Vars>) => dayIn(tzOf(c));
@@ -117,57 +176,60 @@ export function createApp({ db, auth, problems }: AppDeps) {
   app.get('/api/stats', async (c) => c.json(await computeStats(c.get('userId'), tzOf(c))));
 
   app.put('/api/solutions/:slug', async (c) => {
-    const slug = slugParam.safeParse(c.req.param('slug'));
+    const s = slugOf(c);
+    if ('res' in s) return s.res;
     const body = await parse(c, solutionBody);
-    if (!slug.success || !body) return c.json({ error: 'invalid' }, 400);
+    if (!body) return c.json({ error: 'invalid' }, 400);
     const userId = c.get('userId');
     const at = new Date(Math.min(body.updatedAt ?? Date.now(), Date.now()));
     // Only a newer-or-equal write replaces an existing row, so replayed offline writes cannot clobber fresher ones.
     await db
       .insert(solutions)
-      .values({ userId, slug: slug.data, code: body.code, args: body.args, updatedAt: at })
+      .values({ userId, slug: s.slug, code: body.code, args: body.args, updatedAt: at })
       .onConflictDoUpdate({ target: [solutions.userId, solutions.slug], set: { code: body.code, args: body.args, updatedAt: at }, setWhere: sql`${solutions.updatedAt} <= excluded.updated_at` });
     return c.json({ ok: true });
   });
 
   app.get('/api/attempts/:slug', async (c) => {
-    const slug = slugParam.safeParse(c.req.param('slug'));
-    if (!slug.success) return c.json({ error: 'invalid' }, 400);
-    const rows = await db.select().from(attempts).where(and(eq(attempts.userId, c.get('userId')), eq(attempts.slug, slug.data))).orderBy(desc(attempts.createdAt)).limit(KEEP_ATTEMPTS);
+    const s = slugOf(c);
+    if ('res' in s) return s.res;
+    const rows = await db.select().from(attempts).where(and(eq(attempts.userId, c.get('userId')), eq(attempts.slug, s.slug))).orderBy(desc(attempts.createdAt)).limit(KEEP_ATTEMPTS);
     return c.json({ attempts: rows.map((r) => ({ id: r.id, code: r.code, args: r.args, passed: r.passed, createdAt: r.createdAt.getTime() })) });
   });
 
   app.post('/api/attempts/:slug', async (c) => {
-    const slug = slugParam.safeParse(c.req.param('slug'));
+    const s = slugOf(c);
+    if ('res' in s) return s.res;
     const body = await parse(c, attemptBody);
-    if (!slug.success || !body) return c.json({ error: 'invalid' }, 400);
+    if (!body) return c.json({ error: 'invalid' }, 400);
     const userId = c.get('userId');
-    const [last] = await db.select().from(attempts).where(and(eq(attempts.userId, userId), eq(attempts.slug, slug.data))).orderBy(desc(attempts.createdAt)).limit(1);
+    const [last] = await db.select().from(attempts).where(and(eq(attempts.userId, userId), eq(attempts.slug, s.slug))).orderBy(desc(attempts.createdAt)).limit(1);
     if (last && last.code === body.code && last.args === body.args && last.passed === (body.passed ?? null)) return c.json({ id: last.id, created: false });
     const id = randomUUID();
-    await db.insert(attempts).values({ id, userId, slug: slug.data, code: body.code, args: body.args, passed: body.passed ?? null });
-    await prune(userId, slug.data);
+    await db.insert(attempts).values({ id, userId, slug: s.slug, code: body.code, args: body.args, passed: body.passed ?? null });
+    await prune(userId, s.slug);
     return c.json({ id, created: true });
   });
 
   app.post('/api/solves/:slug', async (c) => {
-    const slug = slugParam.safeParse(c.req.param('slug'));
+    const s = slugOf(c);
+    if ('res' in s) return s.res;
     const body = await parse(c, solveBody);
-    if (!slug.success || !body) return c.json({ error: 'invalid' }, 400);
+    if (!body) return c.json({ error: 'invalid' }, 400);
     const userId = c.get('userId');
     await db
       .insert(solves)
-      .values({ userId, slug: slug.data })
+      .values({ userId, slug: s.slug })
       .onConflictDoUpdate({ target: [solves.userId, solves.slug], set: { lastSolvedAt: new Date(), times: sql`${solves.times} + 1` } });
-    await db.insert(attempts).values({ id: randomUUID(), userId, slug: slug.data, code: body.code, args: body.args, passed: true });
-    await prune(userId, slug.data);
+    await db.insert(attempts).values({ id: randomUUID(), userId, slug: s.slug, code: body.code, args: body.args, passed: true });
+    await prune(userId, s.slug);
     await bump(userId, today(c), 'solves');
     return c.json({ ok: true });
   });
 
   app.post('/api/activity/ping', async (c) => {
     const body = await parse(c, pingBody.unwrap().or(z.undefined()));
-    await bump(c.get('userId'), today(c), 'edits', body?.edits ?? 1);
+    await bump(c.get('userId'), today(c), 'edits', Math.min(body?.edits ?? 1, MAX_PING_EDITS));
     return c.json({ ok: true });
   });
 

@@ -1,16 +1,43 @@
 import type { Trace } from './types';
 
-const TIMEOUT_MS = 1000;
-type Pending = { id: number; resolve: (t: Trace | null) => void; timer?: ReturnType<typeof setTimeout> };
+const RUN_TIMEOUT_MS = 1000;
+/** A request must be picked up by the worker within this long, else the worker is stuck and gets recycled. */
+const START_TIMEOUT_MS = 1000;
+/** The worker must report ready (Babel loaded) within this long, else loading is treated as failed. */
+const LOAD_TIMEOUT_MS = 20_000;
+
+type Pending = {
+  id: number;
+  code: string;
+  args: string;
+  resolve: (t: Trace | null) => void;
+  retried: boolean;
+  startTimer?: ReturnType<typeof setTimeout>;
+  runTimer?: ReturnType<typeof setTimeout>;
+};
+
+const failure = (kind: 'timeout' | 'runtime', message: string): Trace => ({
+  steps: [],
+  hints: { indexOf: {}, indexOfAll: {} },
+  params: [],
+  returned: false,
+  error: { kind, message },
+});
 
 /**
  * Owns the worker. A new request while one is in flight terminates and recreates
  * the worker (older result is dropped); a run longer than 1000 ms is killed too.
- * The timer starts once the worker reports ready, so Babel's load time is not counted.
+ * Timers start once the worker reports ready, so Babel's load time is not counted.
+ *
+ * Failure handling: a worker that errors or never becomes ready resolves the pending run with an
+ * error trace instead of hanging, and is recreated on the next run. A worker left busy by an earlier
+ * run (e.g. a microtask loop that outlives its result) never acknowledges the next request: it is
+ * terminated and the request is retried once on a fresh worker.
  */
 export class TraceClient {
-  private worker!: Worker;
+  private worker: Worker | null = null;
   private ready = false;
+  private loadTimer?: ReturnType<typeof setTimeout>;
   private pending: Pending | null = null;
   private seq = 0;
 
@@ -20,64 +47,112 @@ export class TraceClient {
 
   private spawn() {
     this.ready = false;
-    this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    const w = this.worker;
+    const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    this.worker = w;
+    this.loadTimer = setTimeout(() => {
+      if (w === this.worker && !this.ready) this.fail('The code engine did not load in time. Check your connection and reload the page.');
+    }, LOAD_TIMEOUT_MS);
+    w.onerror = (e) => {
+      if (w !== this.worker) return;
+      this.fail(`The code engine failed${e.message ? `: ${e.message}` : ' to load'}. Reload the page.`);
+    };
     w.onmessage = (e) => {
       if (w !== this.worker) return;
       const m = e.data;
       if (m.type === 'ready') {
         this.ready = true;
-        this.startTimer();
+        clearTimeout(this.loadTimer);
+        if (this.pending) this.armStart(this.pending);
+      } else if (m.type === 'started') {
+        const p = this.pending;
+        if (!p || p.id !== m.id) return;
+        clearTimeout(p.startTimer);
+        this.armRun(p);
       } else if (m.type === 'result') {
         const p = this.pending;
         if (!p || p.id !== m.id) return;
-        clearTimeout(p.timer);
+        clearTimeout(p.startTimer);
+        clearTimeout(p.runTimer);
         this.pending = null;
         p.resolve(m.trace as Trace);
       }
     };
   }
 
-  private startTimer() {
-    const p = this.pending;
-    if (!p || p.timer) return;
-    p.timer = setTimeout(() => {
-      if (this.pending !== p) return;
-      this.pending = null;
-      this.restart();
-      p.resolve({
-        steps: [],
-        hints: { indexOf: {}, indexOfAll: {} },
-        params: [],
-        returned: false,
-        error: { kind: 'timeout', message: 'Timed out after 1000 ms (infinite loop?).' },
-      });
-    }, TIMEOUT_MS);
+  /** Kills the current worker; a fresh one is created lazily by the next run. */
+  private discard() {
+    clearTimeout(this.loadTimer);
+    this.worker?.terminate();
+    this.worker = null;
+    this.ready = false;
   }
 
-  private restart() {
-    this.worker.terminate();
-    this.spawn();
+  private fail(message: string) {
+    const p = this.pending;
+    this.pending = null;
+    if (p) {
+      clearTimeout(p.startTimer);
+      clearTimeout(p.runTimer);
+    }
+    this.discard();
+    p?.resolve(failure('runtime', message));
+  }
+
+  private armStart(p: Pending) {
+    if (p.startTimer) return;
+    p.startTimer = setTimeout(() => {
+      if (this.pending !== p) return;
+      p.startTimer = undefined;
+      this.discard();
+      if (p.retried) {
+        this.pending = null;
+        p.resolve(failure('timeout', 'The code engine is busy or stuck. Try again.'));
+        return;
+      }
+      p.retried = true;
+      this.spawn();
+      this.worker!.postMessage({ id: p.id, code: p.code, args: p.args });
+    }, START_TIMEOUT_MS);
+  }
+
+  private armRun(p: Pending) {
+    if (p.runTimer) return;
+    p.runTimer = setTimeout(() => {
+      if (this.pending !== p) return;
+      this.pending = null;
+      this.discard();
+      p.resolve(failure('timeout', 'Timed out after 1000 ms (infinite loop?).'));
+    }, RUN_TIMEOUT_MS);
+  }
+
+  private clear(p: Pending) {
+    clearTimeout(p.startTimer);
+    clearTimeout(p.runTimer);
   }
 
   /** Resolves with null when superseded by a newer request. */
   run(code: string, args: string): Promise<Trace | null> {
     if (this.pending) {
-      clearTimeout(this.pending.timer);
+      this.clear(this.pending);
       this.pending.resolve(null);
       this.pending = null;
-      this.restart();
+      this.discard();
     }
+    if (!this.worker) this.spawn();
     return new Promise((resolve) => {
-      const id = ++this.seq;
-      this.pending = { id, resolve };
-      this.worker.postMessage({ id, code, args });
-      if (this.ready) this.startTimer();
+      const p: Pending = { id: ++this.seq, code, args, resolve, retried: false };
+      this.pending = p;
+      this.worker!.postMessage({ id: p.id, code, args });
+      if (this.ready) this.armStart(p);
     });
   }
 
   dispose() {
-    clearTimeout(this.pending?.timer);
-    this.worker.terminate();
+    if (this.pending) {
+      this.clear(this.pending);
+      this.pending.resolve(null);
+    }
+    this.pending = null;
+    this.discard();
   }
 }

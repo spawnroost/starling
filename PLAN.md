@@ -1,6 +1,6 @@
 # Starling (DSA visualizer): plan (created 2026-12-01)
 
-Name: **Starling** (decided 2026-12-02). Repo: github.com/spawnroost/starling (renamed from jsxrunner; its old jsxRunner code is still on `main`). Planned URL: starling.spawnroost.com.
+Name: **Starling** (decided 2026-12-02). Repo: github.com/spawnroost/starling (renamed from jsxrunner; old code deleted 2026-12-02). Planned URL: starling.spawnroost.com.
 
 A web app where you write LeetCode-style JS and the visualization updates live as you type, line by line. Focus: an editor that feels snappy like Zed, plus clear animations. No game layer.
 
@@ -101,6 +101,7 @@ Follows the spawnroost pattern (`~/projects/spawnroost-handoff.md`, reference ap
 - **UI:** a header avatar menu (sign in / out) and a "Progress" page (solved count by pattern, streak, a GitHub-style activity calendar). A History drawer per problem lists attempts with time and pass/fail; selecting one previews it read-only, and "Restore" loads it into the editor. A ✓ in the problem picker marks solved problems.
 - **Solved:** set when all test cases pass. Test cases arrive in M2, so M1.5 ships the API plus a client `markSolved(slug)` hook, and M2 calls it.
 - **Deploy (later step):** `deploy/` with Dockerfile, compose (api + postgres + static web), Caddy site file, and backup to R2 like Perch. Not part of M1.5.
+  - Deploy notes from the pre-deploy fixes: the image runs `npm ci --omit=dev`, `npm run build` (esbuild → `dist/index.js` and `dist/migrate.js`), `node dist/migrate.js` and then `node dist/index.js`. COPY `src/problems` → `/app/problems` (PROBLEMS_DIR). Set HOST=0.0.0.0 and TRUST_PROXY=1, and do not publish the API port. Required env: DATABASE_URL, BETTER_AUTH_SECRET (≥32), BETTER_AUTH_URL and WEB_ORIGIN (both https://starling.spawnroost.com). Caddy: CSP, a request body limit, gzip/zstd, immutable `/assets`.
 
 ## Delegation
 Opus: plan, trace-engine design, final review. Sonnet: build each milestone from this file. Haiku: seeding problem JSON files.

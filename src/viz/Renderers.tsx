@@ -19,9 +19,9 @@ export function Value({ v, max = 40 }: { v: SVal; max?: number }) {
   return <span className="v--comp">{show(v, max)}</span>;
 }
 
-function Glow({ stepKey }: { stepKey: number }) {
+function Glow({ stepKey, color }: { stepKey: number; color?: number }) {
   const reduced = useReducedMotion();
-  return <motion.span key={stepKey} className="glow" initial={{ opacity: 0.9 }} animate={{ opacity: 0 }} transition={{ duration: reduced ? 0.01 : 0.9, ease: 'easeOut' }} />;
+  return <motion.span key={stepKey} className="glow" style={color ? { background: `color-mix(in srgb, ${ptrVar(color)} 55%, transparent)` } : undefined} initial={{ opacity: 0.9 }} animate={{ opacity: 0 }} transition={{ duration: reduced ? 0.01 : 0.9, ease: 'easeOut' }} />;
 }
 
 /* ---------- array / string cells with pointers ---------- */
@@ -40,6 +40,7 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
   const ringAt = new Map<number, number>();
   view.pointers.forEach((p) => !ringAt.has(p.index) && ringAt.set(p.index, p.color));
   const win = view.window;
+  const span = view.span;
   return (
     <motion.div layout="position" layoutId={`card:${view.id}`} transition={SPRING} className="card">
       <div className="card__head">
@@ -58,12 +59,15 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
                 {view.cells.map((c, i) => {
                   const ring = ringAt.get(i);
                   const inWin = win && i >= win[0] && i <= win[1];
+                  const done = span && (i < span[0] || i > span[1]);
+                  const src = view.sourced.get(i);
                   return (
-                    <div key={i} className={`cell${inWin ? ' cell--in-window' : ''}${ring ? ' cell--ptr' : ''}`} style={ring ? ({ '--ring': ptrVar(ring) } as CSSProperties) : undefined}>
+                    <div key={i} className={`cell${inWin ? ' cell--in-window' : ''}${done ? ' cell--done' : ''}${ring ? ' cell--ptr' : ''}`} style={ring ? ({ '--ring': ptrVar(ring) } as CSSProperties) : undefined}>
                       <motion.span key={String(c)} className={`cell__v ${typeof c === 'string' ? 'cell__v--str' : 'cell__v--num'}`} initial={{ opacity: 0, y: -3 }} animate={{ opacity: 1, y: 0 }} transition={FADE}>
                         {typeof c === 'string' ? (c === ' ' ? '␣' : c) : String(c)}
                       </motion.span>
                       {view.changed.has(i) && <Glow stepKey={stepKey} />}
+                      {src !== undefined && !view.changed.has(i) && <Glow stepKey={stepKey} color={src} />}
                     </div>
                   );
                 })}
@@ -77,7 +81,11 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
                 {placed.map((p) => (
                   <motion.div key={p.name} className="ptr" style={{ '--c': ptrVar(p.color) } as CSSProperties} initial={false} animate={{ x: p.index * pitch, y: p.lane * 28 }} transition={SPRING}>
                     <span className="ptr__arrow" />
-                    <span className="ptr__label">{p.name}</span>
+                    <span className="ptr__label">
+                      {p.heading === 'down' && <span className="ptr__dir" aria-label="moving left">‹</span>}
+                      {p.name}
+                      {p.heading === 'up' && <span className="ptr__dir" aria-label="moving right">›</span>}
+                    </span>
                   </motion.div>
                 ))}
               </div>
@@ -193,6 +201,7 @@ export function Chips({ chips, stepKey }: { chips: Chip[]; stepKey: number }) {
           {c.color && <span className="chip__dot" />}
           <span className="chip__name">{c.name}</span>
           <Value v={c.value} max={32} />
+          {c.from && <span className="chip__from">← {c.from}</span>}
           {c.changed && <Glow stepKey={stepKey} />}
         </motion.div>
       ))}

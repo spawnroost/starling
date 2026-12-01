@@ -14,7 +14,7 @@ process.env.NODE_ENV = 'test';
 
 const env = parseEnv();
 const { db, pool } = createDb(env.DATABASE_URL);
-const app = createApp({ db, auth: createAuth(db, env), env, problems: [{ slug: 'two-sum-ii', tags: ['two pointers'] }] });
+const app = createApp({ db, auth: createAuth(db, env), env, problems: [{ slug: 'two-sum-ii', tags: ['two pointers'] }, { slug: 'valid-palindrome', tags: [] }] });
 
 const call = (path: string, init: RequestInit & { cookie?: string } = {}) => {
   const { cookie, ...rest } = init;
@@ -40,6 +40,43 @@ describe('signed out', () => {
   });
   it('has no auth-providers endpoint (email + password only)', async () => {
     expect((await call('/api/auth-providers')).status).toBe(401);
+  });
+});
+
+describe('health', () => {
+  it('answers 200 when the database is up', async () => {
+    const res = await call('/api/health');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
+});
+
+describe('csrf', () => {
+  const post = (headers: Record<string, string>) => call('/api/activity/ping', { method: 'POST', body: '{}', headers });
+  it('rejects a foreign Origin with 403', async () => {
+    expect((await post({ origin: 'https://evil.example' })).status).toBe(403);
+  });
+  it('rejects a missing Origin with 403', async () => {
+    expect((await post({ origin: '' })).status).toBe(403);
+  });
+  it('rejects a non-JSON content type with 403', async () => {
+    expect((await post({ 'content-type': 'text/plain' })).status).toBe(403);
+    expect((await post({ 'content-type': 'application/x-www-form-urlencoded' })).status).toBe(403);
+  });
+  it('lets a matching Origin + JSON through to the session check', async () => {
+    expect((await post({})).status).toBe(401);
+    expect((await post({ 'content-type': 'application/json; charset=utf-8' })).status).toBe(401);
+  });
+  it('does not apply to GET', async () => {
+    expect((await call('/api/stats', { headers: { origin: 'https://evil.example' } })).status).toBe(401);
+  });
+});
+
+describe('body limit', () => {
+  it('answers 413 JSON above 128 KB', async () => {
+    const res = await call('/api/solutions/two-sum-ii', { method: 'PUT', body: json({ code: 'x'.repeat(130 * 1024), args: '' }) });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: 'payload too large' });
   });
 });
 
@@ -111,6 +148,22 @@ describe('signed in', () => {
     const list = (await (await call('/api/attempts/valid-palindrome', { cookie })).json()) as { attempts: { code: string }[] };
     expect(list.attempts).toHaveLength(50);
     expect(list.attempts[0].code).toBe('c51');
+  });
+
+  it('404s an unknown slug, 400s a malformed one', async () => {
+    expect((await call('/api/solutions/not-a-problem', { method: 'PUT', cookie, body: json({ code: 'x', args: '' }) })).status).toBe(404);
+    expect((await call('/api/attempts/not-a-problem', { cookie })).status).toBe(404);
+    expect((await call('/api/attempts/not-a-problem', { method: 'POST', cookie, body: json({ code: 'x', args: '' }) })).status).toBe(404);
+    expect((await call('/api/solves/not-a-problem', { method: 'POST', cookie, body: json({ code: 'x', args: '' }) })).status).toBe(404);
+    expect((await call('/api/solutions/Bad_Slug', { method: 'PUT', cookie, body: json({ code: 'x', args: '' }) })).status).toBe(400);
+    expect((await call('/api/solutions/scratch', { method: 'PUT', cookie, body: json({ code: 'x', args: '' }) })).status).toBe(200);
+  });
+
+  it('caps an activity ping at 20 edits', async () => {
+    const before = (await (await call('/api/stats', { cookie })).json()) as { days: { edits: number }[] };
+    await call('/api/activity/ping', { method: 'POST', cookie, body: json({ edits: 90 }) });
+    const after = (await (await call('/api/stats', { cookie })).json()) as { days: { edits: number }[] };
+    expect(after.days[0].edits - before.days[0].edits).toBe(20);
   });
 
   it('closes the pool', async () => {
