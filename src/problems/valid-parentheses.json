@@ -1,0 +1,16 @@
+{
+  "slug": "valid-parentheses",
+  "title": "Valid Parentheses",
+  "difficulty": "Easy",
+  "tags": ["stack","string"],
+  "description": "Given a string of brackets ()[]{}, decide whether every opening bracket is closed by the same kind, in the right order. Push openers; each closer must match the top of the stack.",
+  "args": "s = \"{[()]}\"",
+  "code": "function isValid(s) {\n  const stack = [];\n  const pairs = { ')': '(', ']': '[', '}': '{' };\n\n  for (let i = 0; i < s.length; i++) {\n    const ch = s[i];\n    if (ch === '(' || ch === '[' || ch === '{') {\n      stack.push(ch);\n    } else {\n      if (stack.length === 0 || stack.pop() !== pairs[ch]) {\n        return false;\n      }\n    }\n  }\n  return stack.length === 0;\n}\n",
+  "tests": [
+    {"args":"s = \"()\"","expected":"true"},
+    {"args":"s = \"()[]{}\"","expected":"true"},
+    {"args":"s = \"(]\"","expected":"false"},
+    {"args":"s = \"([)]\"","expected":"false"},
+    {"args":"s = \"{[()]}\"","expected":"true"}
+  ]
+}

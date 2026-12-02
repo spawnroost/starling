@@ -1,0 +1,15 @@
+{
+  "slug": "moving-average",
+  "title": "Moving Average from Data Stream",
+  "difficulty": "Easy",
+  "tags": ["queue","sliding window"],
+  "description": "Given a stream of numbers and a window size, return the average of the last `size` values after each number arrives. A queue holds the window: enqueue the new value, dequeue the oldest when it is full.",
+  "args": "vals = [1, 10, 3, 5], size = 3",
+  "code": "function movingAverages(vals, size) {\n  const queue = [];\n  const result = [];\n  let sum = 0;\n\n  for (let i = 0; i < vals.length; i++) {\n    queue.push(vals[i]);\n    sum += vals[i];\n    if (queue.length > size) {\n      sum -= queue.shift();\n    }\n    result.push(sum / queue.length);\n  }\n  return result;\n}\n",
+  "tests": [
+    {"args":"vals = [1, 10, 3, 5], size = 3","expected":"[1, 5.5, 14 / 3, 6]"},
+    {"args":"vals = [4, 4, 4], size = 2","expected":"[4, 4, 4]"},
+    {"args":"vals = [7], size = 5","expected":"[7]"},
+    {"args":"vals = [2, 4, 6, 8], size = 1","expected":"[2, 4, 6, 8]"}
+  ]
+}

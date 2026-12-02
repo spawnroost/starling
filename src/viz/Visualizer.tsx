@@ -1,7 +1,7 @@
 import { LayoutGroup } from 'framer-motion';
 import { useMemo } from 'react';
 import type { Trace } from '../engine/types';
-import { Chips, SeqCard, TableCard, TreeCard } from './Renderers';
+import { Chips, LinearCard, ListCard, SeqCard, TableCard, TreeCard } from './Renderers';
 import { Crumbs, WhatRan } from './WhatRan';
 import { explainStep } from './explain';
 import { helperContext } from './frames';
@@ -38,9 +38,20 @@ export function Visualizer({ trace, index, dim }: { trace: Trace | null; index: 
       )}
       <div className={`viz__main${inHelper ? ' viz__main--away' : ''}`}>
         <LayoutGroup>
-          {view.items.map((it) =>
-            it.type === 'seq' ? <SeqCard key={`s:${it.name}`} view={it} stepKey={shownIndex} /> : it.type === 'table' ? <TableCard key={`t:${it.name}`} view={it} stepKey={shownIndex} /> : <TreeCard key={`j:${it.name}`} view={it} />,
-          )}
+          {view.items.map((it) => {
+            switch (it.type) {
+              case 'seq':
+                return <SeqCard key={`s:${it.name}`} view={it} stepKey={shownIndex} />;
+              case 'linear':
+                return <LinearCard key={`n:${it.name}`} view={it} />;
+              case 'list':
+                return <ListCard key={it.id} view={it} stepKey={shownIndex} />;
+              case 'table':
+                return <TableCard key={`t:${it.name}`} view={it} stepKey={shownIndex} />;
+              default:
+                return <TreeCard key={`j:${it.name}`} view={it} />;
+            }
+          })}
           <Chips chips={view.chips} stepKey={shownIndex} />
         </LayoutGroup>
       </div>

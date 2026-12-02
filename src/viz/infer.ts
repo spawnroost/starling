@@ -1,8 +1,14 @@
 import type { Composite, Hints, SVal, Step, Trace } from '../engine/types';
 import { changedPaths, changedVars, keyStr } from './diff';
 import { prevInFrame } from './frames';
+import { classifyLinear, linearOp } from './linear';
+import type { LinearKind, LinearOp } from './linear';
+import { buildLists, listPlan } from './lists';
+import type { ListView } from './lists';
 import { classifyPair } from './roles';
 import { indexStep, isComposite, resolve } from './values';
+
+export type { ListView } from './lists';
 
 export const POINTER_NAMES = /^(i|j|k|l|r|lo|hi|low|high|mid|left|right|start|end|slow|fast|idx|index)$/;
 export const POINTER_COLORS = 6;
@@ -61,8 +67,24 @@ export interface Chip {
   /** caption for derived values, e.g. "input[left]" */
   from?: string;
 }
+/** a stack, queue or deque: an array used through push/pop/shift/unshift (see linear.ts) */
+export interface LinearView {
+  type: 'linear';
+  kind: LinearKind;
+  name: string;
+  id: string;
+  cells: SVal[];
+  truncated: boolean;
+  /** monotonic stack/deque: which way it is sorted (bottom -> top) */
+  mono?: 'up' | 'down';
+  /** monotonic over indexes: `via[cell]` shown under each slot */
+  under?: SVal[];
+  via?: string;
+  /** what the step just did to it (decides which end animates) */
+  op?: LinearOp;
+}
 export interface View {
-  items: (SeqView | TableView | TreeView)[];
+  items: (SeqView | LinearView | ListView | TableView | TreeView)[];
   chips: Chip[];
   /** pointers that could not be drawn on an array (out of range / no target) */
   loosePointers: string[];
@@ -80,6 +102,8 @@ export function pointerColors(trace: Trace): Record<string, number> {
       out[name] = (n++ % POINTER_COLORS) + 1;
     }
   }
+  // variables that point at linked-list nodes (head, cur, slow...) get colours too
+  for (const name of listPlan(trace)?.nodeVars ?? []) if (!(name in out)) out[name] = (n++ % POINTER_COLORS) + 1;
   return out;
 }
 
@@ -107,7 +131,27 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
   // sequences: flat arrays always; strings only when something indexes them
   const hintTargets = new Set(Object.values(hints.indexOfAll).flat());
   const seqs = new Map<string, SeqView>();
+  const linear = classifyLinear(trace);
+  const linears: LinearView[] = [];
   for (const [name, v] of vars) {
+    const cls = linear[name];
+    if (cls && isComposite(v) && v.k === 'arr') {
+      const cells = v.v.filter((x) => !(isComposite(x) && x.k === 'trunc'));
+      const lv: LinearView = { type: 'linear', kind: cls.kind, name, id: v.id, cells, truncated: cells.length < v.v.length };
+      if (cls.mono) {
+        lv.mono = cls.mono.dir;
+        const src = cls.mono.via ? vars.find(([n]) => n === cls.mono!.via)?.[1] : undefined;
+        if (cls.mono.via && isComposite(src) && src.k === 'arr' && cells.every((c) => typeof c === 'number' && c >= 0 && c < src.v.length)) {
+          lv.via = cls.mono.via;
+          lv.under = cells.map((c) => src.v[c as number]);
+        }
+      }
+      const before = prev?.vars[name];
+      const old = before === undefined ? undefined : resolve(before, indexStep(prev));
+      if (isComposite(old) && old.k === 'arr') lv.op = linearOp(old.v, v.v)?.op;
+      linears.push(lv);
+      continue;
+    }
     if (typeof v === 'string' ? hintTargets.has(name) && v.length > 0 : seqLength(v) !== null) {
       const isString = typeof v === 'string';
       const comp = isString ? undefined : (v as Extract<Composite, { k: 'arr' }>);
@@ -152,13 +196,17 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
       b.heading = 'down';
     }
   }
-  view.items.push(...seqs.values());
+  view.items.push(...seqs.values(), ...linears);
+
+  // linked lists: every object with a next/prev link, grouped into cards; variables holding nodes become tags
+  const lists = buildLists(trace, step, idx, changed, colors);
+  view.items.push(...lists.views);
 
   // tables and trees
   const tables: TableView[] = [];
   const trees: TreeView[] = [];
   for (const [name, v] of vars) {
-    if (seqs.has(name) || !isComposite(v)) continue;
+    if (seqs.has(name) || !isComposite(v) || lists.tagged.has(name) || (linear[name] && v.k === 'arr')) continue;
     if (v.k === 'map') {
       tables.push({ type: 'table', kind: 'map', name, id: v.id, truncated: false, rows: v.v.map(([k, val]) => ({ key: k, keyStr: keyStr(k), value: val, changed: changed.has(`${v.id}:${keyStr(k)}`) })) });
     } else if (v.k === 'set') {
@@ -175,7 +223,7 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
 
   // primitives as chips (pointer integers keep their colour)
   for (const [name, v] of vars) {
-    if (isComposite(v) || seqs.has(name)) continue;
+    if (isComposite(v) || seqs.has(name) || lists.tagged.has(name)) continue;
     const d = hints.derived?.[name];
     const chip: Chip = { name, value: v, color: drawn.has(name) || colors[name] ? colors[name] : undefined, changed: changedPrims.has(name) };
     const src = d && seqs.get(d.array);

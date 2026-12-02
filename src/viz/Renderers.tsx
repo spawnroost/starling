@@ -1,10 +1,12 @@
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ChevronRight } from 'lucide-react';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { SVal } from '../engine/types';
 import { FADE, SPRING } from '../design/motion';
-import type { Chip, SeqView, TableView, TreeView } from './infer';
+import type { Chip, LinearView, ListView, SeqView, TableView, TreeView } from './infer';
+import type { LinearOp } from './linear';
+import type { ListChainView, Tag } from './lists';
 import { isComposite, show } from './values';
 import './viz.css';
 
@@ -100,6 +102,188 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
             </div>
           </div>
         )}
+      </div>
+    </motion.div>
+  );
+}
+
+/* ---------- stack / queue / deque ---------- */
+/** value + how many equal values came before it: stays the same when the slots around it shift (shift/unshift) */
+function slotKeys(cells: SVal[]): string[] {
+  const seen = new Map<string, number>();
+  return cells.map((c) => {
+    const k = show(c, 60);
+    const n = seen.get(k) ?? 0;
+    seen.set(k, n + 1);
+    return `${k}#${n}`;
+  });
+}
+
+const SLIDE = 16;
+export function LinearCard({ view }: { view: LinearView }) {
+  const reduced = useReducedMotion();
+  const vertical = view.kind === 'stack';
+  const n = view.cells.length;
+  const keys = slotKeys(view.cells);
+  // the stack grows upwards: top of the stack first
+  const at = vertical ? view.cells.map((_, i) => n - 1 - i) : view.cells.map((_, i) => i);
+  const tr = reduced ? { duration: 0.01 } : SPRING;
+  const variants = {
+    enter: (op?: LinearOp) => (reduced ? { opacity: 0 } : { opacity: 0, ...(vertical ? { y: -SLIDE } : { x: op === 'unshift' ? -SLIDE : SLIDE }) }),
+    center: { opacity: 1, x: 0, y: 0 },
+    exit: (op?: LinearOp) => (reduced ? { opacity: 0 } : { opacity: 0, ...(vertical ? { y: -SLIDE * 0.75 } : { x: op === 'shift' ? -SLIDE : SLIDE }) }),
+  };
+  const tagsAt = (i: number): string[] => {
+    if (vertical) return i === n - 1 ? ['top'] : [];
+    return [...(i === 0 ? ['front'] : []), ...(i === n - 1 ? ['back'] : [])];
+  };
+  return (
+    <motion.div layout="position" layoutId={`card:${view.id}`} transition={SPRING} className="card">
+      <div className="card__head">
+        <span className="card__name">{view.name}</span>
+        <span className="card__badge">{view.kind}</span>
+        {view.mono && (
+          <span className="card__badge card__badge--mono" title={view.via ? `its values (${view.via}[…]) stay sorted` : 'its contents stay sorted'}>
+            monotonic {view.mono === 'up' ? '↑' : '↓'}
+          </span>
+        )}
+        <span className="card__meta">{n}{view.truncated ? '+' : ''} {n === 1 ? 'item' : 'items'}</span>
+      </div>
+      <div className="card__body">
+        <div className={`lin lin--${vertical ? 'v' : 'h'}`}>
+          <div className="lin__slots">
+            <AnimatePresence initial={false} mode="popLayout" custom={view.op}>
+              {view.cells.map((c, i) => {
+                const j = at[i];
+                const tags = tagsAt(j);
+                return (
+                  <motion.div key={keys[j]} layout="position" custom={view.op} variants={variants} initial="enter" animate="center" exit="exit" transition={tr} className="lin__slot">
+                    <div className={`lin__cell${tags.length ? ' lin__cell--end' : ''}`}>
+                      <Value v={c} max={18} />
+                    </div>
+                    {view.under && (
+                      <span className="lin__under" title={`${view.via}[${show(c, 12)}]`}>
+                        <Value v={view.under[j]} max={10} />
+                      </span>
+                    )}
+                    {tags.map((t) => (
+                      <span key={t} className="lin__tag">
+                        {t}
+                      </span>
+                    ))}
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
+            {n === 0 && <div className="seq__empty">empty</div>}
+            {view.truncated && <span className="seq__more">…</span>}
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
+/* ---------- linked list ---------- */
+const LinkArrow = ({ kind, w }: { kind: 'single' | 'both' | 'mismatch'; w: number }) => (
+  <svg className={`llink llink--${kind}`} width={w} height={18} viewBox={`0 0 ${w} 18`} aria-hidden>
+    <path d={`M${kind === 'both' ? 5 : 1} ${kind === 'mismatch' ? 6 : 9}H${w - 5}`} />
+    <path className="llink__head" d={`M${w - 7} ${kind === 'mismatch' ? 2 : 5}L${w - 2} ${kind === 'mismatch' ? 6 : 9}L${w - 7} ${kind === 'mismatch' ? 10 : 13}`} />
+    {kind === 'both' && <path className="llink__head" d="M7 5L2 9L7 13" />}
+    {kind === 'mismatch' && (
+      <>
+        <path className="llink__off" d={`M${w - 4} 13H5`} />
+        <path className="llink__off llink__head" d="M8 10L4 13L8 16" />
+      </>
+    )}
+  </svg>
+);
+
+function Tags({ tags }: { tags: Tag[] }) {
+  if (!tags.length) return null;
+  return (
+    <div className="lnode__tags">
+      {tags.map((t) => (
+        <div key={t.name} className="ptr ptr--static" style={{ '--c': ptrVar(t.color) } as CSSProperties}>
+          <span className="ptr__arrow" />
+          <span className="ptr__label">{t.name}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ChainRow({ chain, view, ci, stepKey, box, link }: { chain: ListChainView; view: ListView; ci: number; stepKey: number; box: number; link: number }) {
+  const reduced = useReducedMotion();
+  const tr = reduced ? { duration: 0.01 } : SPRING;
+  const pitch = box + link;
+  const n = chain.nodes.length;
+  const cyc = chain.end === 'cycle' && chain.cycleTo !== undefined;
+  const mid = (i: number) => i * pitch + box / 2;
+  const arrow = `lhead-${view.id.replace(/[^a-z0-9]/gi, '-')}-${ci}`;
+  const x1 = mid(n - 1) + (chain.cycleTo === n - 1 ? 9 : 0);
+  const x2 = mid(chain.cycleTo ?? 0) - (chain.cycleTo === n - 1 ? 9 : 0);
+  return (
+    <div className={`lrow${cyc ? ' lrow--cycle' : ''}`} style={{ '--lbox': `${box}px`, '--llink': `${link}px` } as CSSProperties}>
+      {cyc && (
+        <svg className="lrow__loop" width={Math.max(x1, x2) + 12} height={24} aria-label={`links back to node ${show(chain.nodes[chain.cycleTo!].label, 8)}`}>
+          <defs>
+            <marker id={arrow} viewBox="0 0 8 8" refX="4" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+              <path d="M0 0L8 4L0 8z" fill="currentColor" />
+            </marker>
+          </defs>
+          <path d={`M${x1} 23C${x1} -3 ${x2} -3 ${x2} 20`} markerEnd={`url(#${arrow})`} />
+        </svg>
+      )}
+      <div className="lrow__nodes">
+        {chain.nodes.map((nd, i) => (
+          <Fragment key={nd.id}>
+            <motion.div layout="position" layoutId={`node:${nd.id}`} transition={tr} className="lnode">
+              <div className="lnode__box" title={`node ${show(nd.label, 20)}`}>
+                <Value v={nd.label} max={6} />
+                {nd.changed && <Glow stepKey={stepKey} />}
+              </div>
+              <Tags tags={nd.tags} />
+            </motion.div>
+            {(i < n - 1 || chain.end !== 'cycle') && <LinkArrow kind={nd.link} w={link} />}
+          </Fragment>
+        ))}
+        {chain.end === 'null' && (
+          <div className="lnode">
+            <div className="lnode__box lnode__box--null">null</div>
+            <Tags tags={chain.nullTags} />
+          </div>
+        )}
+        {chain.end === 'join' && (
+          <div className="lnode" title="continues into another chain">
+            <div className="lnode__box lnode__box--null">
+              → <Value v={chain.join} max={5} />
+            </div>
+          </div>
+        )}
+        {chain.end === 'trunc' && <div className="lnode lnode--more">…</div>}
+      </div>
+    </div>
+  );
+}
+
+export function ListCard({ view, stepKey }: { view: ListView; stepKey: number }) {
+  const big = view.count > 14;
+  const box = big ? 34 : 44;
+  const link = big ? 22 : 30;
+  return (
+    <motion.div layout="position" layoutId={`card:${view.id}`} transition={SPRING} className="card">
+      <div className="card__head">
+        <span className="card__name">{view.name}</span>
+        <span className="card__badge">{view.doubly ? 'doubly linked list' : 'linked list'}</span>
+        <span className="card__meta">{view.count} {view.count === 1 ? 'node' : 'nodes'}</span>
+      </div>
+      <div className="card__body">
+        <div className="list">
+          {view.chains.map((c) => (
+            <ChainRow key={c.nodes[0].id} chain={c} view={view} ci={view.chains.indexOf(c)} stepKey={stepKey} box={box} link={link} />
+          ))}
+        </div>
       </div>
     </motion.div>
   );

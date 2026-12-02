@@ -5,5 +5,11 @@
   "tags": ["two pointers", "string"],
   "description": "After lowercasing and removing non-alphanumeric characters, does the string read the same forwards and backwards?",
   "args": "s = \"A man, a plan, a canal: Panama\"",
-  "code": "function isPalindrome(s) {\n  let i = 0;\n  let j = s.length - 1;\n\n  while (i < j) {\n    while (i < j && !/[a-z0-9]/i.test(s[i])) i++;\n    while (i < j && !/[a-z0-9]/i.test(s[j])) j--;\n    if (s[i].toLowerCase() !== s[j].toLowerCase()) {\n      return false;\n    }\n    i++;\n    j--;\n  }\n  return true;\n}\n"
+  "code": "function isPalindrome(s) {\n  let i = 0;\n  let j = s.length - 1;\n\n  while (i < j) {\n    while (i < j && !/[a-z0-9]/i.test(s[i])) i++;\n    while (i < j && !/[a-z0-9]/i.test(s[j])) j--;\n    if (s[i].toLowerCase() !== s[j].toLowerCase()) {\n      return false;\n    }\n    i++;\n    j--;\n  }\n  return true;\n}\n",
+  "tests": [
+    {"args":"s = \"A man, a plan, a canal: Panama\"","expected":"true"},
+    {"args":"s = \"race a car\"","expected":"false"},
+    {"args":"s = \" \"","expected":"true"},
+    {"args":"s = \"0P\"","expected":"false"}
+  ]
 }

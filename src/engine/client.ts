@@ -1,3 +1,4 @@
+import type { TestCase, TestOutcome } from './cases';
 import type { Trace } from './types';
 
 const RUN_TIMEOUT_MS = 1000;
@@ -10,11 +11,14 @@ type Pending = {
   id: number;
   code: string;
   args: string;
-  resolve: (t: Trace | null) => void;
+  test?: Pick<TestCase, 'expected' | 'anyOrder'>;
+  resolve: (r: Result | null) => void;
   retried: boolean;
   startTimer?: ReturnType<typeof setTimeout>;
   runTimer?: ReturnType<typeof setTimeout>;
 };
+
+type Result = { trace?: Trace; outcome?: TestOutcome };
 
 const failure = (kind: 'timeout' | 'runtime', message: string): Trace => ({
   steps: [],
@@ -74,7 +78,7 @@ export class TraceClient {
         clearTimeout(p.startTimer);
         clearTimeout(p.runTimer);
         this.pending = null;
-        p.resolve(m.trace as Trace);
+        p.resolve({ trace: m.trace as Trace | undefined, outcome: m.outcome as TestOutcome | undefined });
       }
     };
   }
@@ -95,7 +99,7 @@ export class TraceClient {
       clearTimeout(p.runTimer);
     }
     this.discard();
-    p?.resolve(failure('runtime', message));
+    p?.resolve({ trace: failure('runtime', message) });
   }
 
   private armStart(p: Pending) {
@@ -106,12 +110,12 @@ export class TraceClient {
       this.discard();
       if (p.retried) {
         this.pending = null;
-        p.resolve(failure('timeout', 'The code engine is busy or stuck. Try again.'));
+        p.resolve({ trace: failure('timeout', 'The code engine is busy or stuck. Try again.') });
         return;
       }
       p.retried = true;
       this.spawn();
-      this.worker!.postMessage({ id: p.id, code: p.code, args: p.args });
+      this.worker!.postMessage({ id: p.id, code: p.code, args: p.args, test: p.test });
     }, START_TIMEOUT_MS);
   }
 
@@ -121,7 +125,7 @@ export class TraceClient {
       if (this.pending !== p) return;
       this.pending = null;
       this.discard();
-      p.resolve(failure('timeout', 'Timed out after 1000 ms (infinite loop?).'));
+      p.resolve({ trace: failure('timeout', 'Timed out after 1000 ms (infinite loop?).') });
     }, RUN_TIMEOUT_MS);
   }
 
@@ -130,8 +134,7 @@ export class TraceClient {
     clearTimeout(p.runTimer);
   }
 
-  /** Resolves with null when superseded by a newer request. */
-  run(code: string, args: string): Promise<Trace | null> {
+  private submit(code: string, args: string, test?: Pick<TestCase, 'expected' | 'anyOrder'>): Promise<Result | null> {
     if (this.pending) {
       this.clear(this.pending);
       this.pending.resolve(null);
@@ -140,11 +143,24 @@ export class TraceClient {
     }
     if (!this.worker) this.spawn();
     return new Promise((resolve) => {
-      const p: Pending = { id: ++this.seq, code, args, resolve, retried: false };
+      const p: Pending = { id: ++this.seq, code, args, test, resolve, retried: false };
       this.pending = p;
-      this.worker!.postMessage({ id: p.id, code, args });
+      this.worker!.postMessage({ id: p.id, code, args, test });
       if (this.ready) this.armStart(p);
     });
+  }
+
+  /** Resolves with null when superseded by a newer request. */
+  async run(code: string, args: string): Promise<Trace | null> {
+    return (await this.submit(code, args))?.trace ?? null;
+  }
+
+  /** Runs one test case (the caller awaits each before sending the next). Null when superseded; engine failures come back as an error outcome. */
+  async test(code: string, t: TestCase): Promise<TestOutcome | null> {
+    const r = await this.submit(code, t.args, { expected: t.expected, anyOrder: t.anyOrder });
+    if (!r) return null;
+    if (r.outcome) return r.outcome;
+    return { pass: false, got: '', expected: t.expected.trim(), error: r.trace?.error?.message ?? 'The code engine returned nothing.' };
   }
 
   dispose() {

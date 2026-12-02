@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, IconButton, Modal } from '../design';
-import { isExample, problems } from '../problems';
+import { problems, type Problem } from '../problems';
 import { canMove, childrenOf, createFile, createFolder, deleteItem, descendantIds, MAX_NAME, moveItem, renameItem, useTree, type TreeNode } from './files';
 import { store } from './storage';
 
@@ -25,11 +25,21 @@ export function useSidebar() {
   return { ...st, toggle: () => update({ ...st, open: !st.open }), resize: (w: number) => update({ ...st, w: clampW(w) }) };
 }
 
+const GROUP_PREFIX = 'group:';
+/** An example's group in the sidebar: its first tag. */
+const groupOf = (p: Problem | undefined) => p?.tags?.[0] ?? 'other';
+function groupProblems(list: Problem[]): [string, Problem[]][] {
+  const m = new Map<string, Problem[]>();
+  for (const p of list) m.set(groupOf(p), [...(m.get(groupOf(p)) ?? []), p]);
+  return [...m].sort(([a], [b]) => (a === 'other' ? 1 : b === 'other' ? -1 : a.localeCompare(b)));
+}
+
 type MenuState = { x: number; y: number; target: TreeNode | null };
 
 export function Sidebar({ slug, solved, width, onResize, onOpen }: { slug: string; solved: ReadonlySet<string>; width: number; onResize: (w: number) => void; onOpen: (slug: string) => void }) {
   const { nodes } = useTree();
   const [examplesOpen, setExamplesOpen] = useState(true);
+  const [closedGroups, setClosedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [filesOpen, setFilesOpen] = useState(true);
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(() => new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -48,6 +58,24 @@ export function Sidebar({ slug, solved, width, onResize, onOpen }: { slug: strin
     if (ids.length) setOpenIds((prev) => (ids.every((i) => prev.has(i)) ? prev : new Set([...prev, ...ids])));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
+
+  // Same for an example: its group opens when it becomes the current problem.
+  useEffect(() => {
+    const g = groupOf(problems.find((p) => p.slug === slug));
+    setClosedGroups((prev) => {
+      if (!prev.has(g)) return prev;
+      const next = new Set(prev);
+      next.delete(g);
+      return next;
+    });
+  }, [slug]);
+
+  const toggleGroup = (g: string) =>
+    setClosedGroups((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(g)) next.add(g);
+      return next;
+    });
 
   const closeMenu = useCallback(() => setMenu(null), []);
   const setOpen = (id: string, on: boolean) =>
@@ -102,8 +130,24 @@ export function Sidebar({ slug, solved, width, onResize, onOpen }: { slug: strin
       el.focus();
     };
     const id = row.dataset.id!;
+    if (row.dataset.kind === 'group') {
+      const g = row.dataset.group!;
+      const closed = closedGroups.has(g);
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (closed) toggleGroup(g);
+        else go(items[i + 1]?.dataset.parent === id ? items[i + 1] : undefined);
+      } else if (e.key === 'ArrowLeft' && !closed) {
+        e.preventDefault();
+        toggleGroup(g);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleGroup(g);
+      }
+      if (['ArrowRight', 'ArrowLeft', 'Enter', ' '].includes(e.key)) return;
+    }
     const node = nodes.find((n) => n.id === id);
-    const mine = row.dataset.kind !== 'example' && node;
+    const mine = row.dataset.kind !== 'example' && row.dataset.kind !== 'group' && node;
     switch (e.key) {
       case 'ArrowDown': return go(items[i + 1]);
       case 'ArrowUp': return go(items[i - 1]);
@@ -235,7 +279,9 @@ export function Sidebar({ slug, solved, width, onResize, onOpen }: { slug: strin
     }
   };
   walk(null);
-  const exTab = focusEx && isExample(focusEx) ? focusEx : isExample(slug) ? slug : problems[0]?.slug;
+  const groups = groupProblems(problems);
+  const exVisible = groups.flatMap(([g, list]) => [GROUP_PREFIX + g, ...(closedGroups.has(g) ? [] : list.map((p) => p.slug))]);
+  const exTab = focusEx && exVisible.includes(focusEx) ? focusEx : exVisible.includes(slug) ? slug : exVisible[0];
   const fileTab = focusFile && visible.includes(focusFile) ? focusFile : visible.includes(slug) ? slug : visible[0];
   const confirmCount = confirm ? [...descendantIds(nodes, confirm.id)].filter((id) => id.startsWith('f-')).length + (confirm.kind === 'file' ? 1 : 0) : 0;
 
@@ -251,26 +297,54 @@ export function Sidebar({ slug, solved, width, onResize, onOpen }: { slug: strin
           </div>
           {examplesOpen && (
             <div role="tree" aria-label="Examples" onKeyDown={onTreeKey}>
-              {problems.map((p) => (
-                <div
-                  key={p.slug}
-                  role="treeitem"
-                  aria-level={1}
-                  aria-selected={p.slug === slug}
-                  tabIndex={exTab === p.slug ? 0 : -1}
-                  data-id={p.slug}
-                  data-kind="example"
-                  className={`sb__row${p.slug === slug ? ' sb__row--sel' : ''}`}
-                  onFocus={(e) => e.target === e.currentTarget && setFocusEx(p.slug)}
-                  onClick={() => onOpen(p.slug)}
-                >
-                  <span className="sb__chev" aria-hidden />
-                  <FileCode aria-hidden className="sb__icon" />
-                  <span className="sb__name">{p.title}</span>
-                  {solved.has(p.slug) && <Check aria-label="Solved" className="sb__solved" />}
-                  {p.difficulty && <span className={`badge badge--${p.difficulty.toLowerCase()}`}>{p.difficulty}</span>}
-                </div>
-              ))}
+              {groups.map(([g, list]) => {
+                const closed = closedGroups.has(g);
+                const gid = GROUP_PREFIX + g;
+                return (
+                  <div key={g} role="none">
+                    <div
+                      role="treeitem"
+                      aria-level={1}
+                      aria-expanded={!closed}
+                      tabIndex={exTab === gid ? 0 : -1}
+                      data-id={gid}
+                      data-kind="group"
+                      data-group={g}
+                      className="sb__row sb__row--group"
+                      onFocus={(e) => e.target === e.currentTarget && setFocusEx(gid)}
+                      onClick={() => toggleGroup(g)}
+                    >
+                      <ChevronRight aria-hidden className={`sb__chev${closed ? '' : ' sb__chev--open'}`} />
+                      <span className="sb__name">{g.charAt(0).toUpperCase() + g.slice(1)}</span>
+                      <span className="sb__count">{list.filter((p) => solved.has(p.slug)).length}/{list.length}</span>
+                    </div>
+                    {!closed && (
+                      <div role="group">
+                        {list.map((p) => (
+                          <div
+                            key={p.slug}
+                            role="treeitem"
+                            aria-level={2}
+                            aria-selected={p.slug === slug}
+                            tabIndex={exTab === p.slug ? 0 : -1}
+                            data-id={p.slug}
+                            data-parent={gid}
+                            data-kind="example"
+                            className={`sb__row sb__row--nested${p.slug === slug ? ' sb__row--sel' : ''}`}
+                            onFocus={(e) => e.target === e.currentTarget && setFocusEx(p.slug)}
+                            onClick={() => onOpen(p.slug)}
+                          >
+                            <FileCode aria-hidden className="sb__icon" />
+                            <span className="sb__name">{p.title}</span>
+                            {solved.has(p.slug) && <Check aria-label="Solved" className="sb__solved" />}
+                            {p.difficulty && <span className={`badge badge--${p.difficulty.toLowerCase()}`}>{p.difficulty}</span>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>

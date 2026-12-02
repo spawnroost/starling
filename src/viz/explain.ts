@@ -1,7 +1,9 @@
 import { parser } from '@lezer/javascript';
 import type { Composite, SVal, Trace } from '../engine/types';
 import { prevInFrame } from './frames';
-import { indexStep, isComposite, isTruthy, shortVal } from './values';
+import { classifyLinear, linearOp } from './linear';
+import type { LinearKind, LinearOp } from './linear';
+import { indexStep, isComposite, isTruthy, resolve, shortVal } from './values';
 
 /** A piece of the source line: plain text, or a variable replaced by its current value. */
 export type Seg = { text: string } | { text: string; name: string; value: SVal; color?: number };
@@ -70,6 +72,21 @@ export function substitute(text: string, vars: Record<string, SVal>, idx: Map<st
   return segs;
 }
 
+/** "push 3 onto stack", "pop 5 (stack top)": what a step did to a stack / queue / deque. */
+export function linearPhrase(kind: LinearKind, name: string, op: LinearOp, value: string): string {
+  const back = kind === 'stack' ? name : `the back of ${name}`;
+  switch (op) {
+    case 'push':
+      return `push ${value} onto ${back}`;
+    case 'pop':
+      return kind === 'stack' ? `pop ${value} (${name} top)` : `pop ${value} off the back of ${name}`;
+    case 'shift':
+      return `shift ${value} off the front of ${name}`;
+    case 'unshift':
+      return `unshift ${value} onto the front of ${name}`;
+  }
+}
+
 const argsText = (args?: string[]) => (args ? args.join(', ') : '');
 
 export function explainStep(trace: Trace, index: number, colors: Record<string, number> = {}): Explain | null {
@@ -129,6 +146,19 @@ export function explainStep(trace: Trace, index: number, colors: Record<string, 
       out.assigned.push({ name, value: v });
     }
     out.assigned = out.assigned.slice(0, 3);
+  }
+  if (!out.hint && !cond && !isRet && prev) {
+    const prevIdx = indexStep(prev);
+    for (const [name, cls] of Object.entries(classifyLinear(trace))) {
+      const a = name in prev.vars ? resolve(prev.vars[name], prevIdx) : undefined;
+      const b = resolve(step.vars[name], idx);
+      if (!isComposite(a) || a.k !== 'arr' || !isComposite(b) || b.k !== 'arr') continue;
+      const change = linearOp(a.v, b.v);
+      if (change) {
+        out.hint = linearPhrase(cls.kind, name, change.op, shortVal(change.value, idx, 12));
+        break;
+      }
+    }
   }
   if (!out.hint && index === trace.steps.length - 1 && trace.returned && step.stack.length <= 1) out.hint = `function ends → returns ${shortVal(trace.result, undefined, 24)}`;
   return out;

@@ -60,6 +60,14 @@ export interface Hints {
   derived?: Record<string, Derived>;
   /** which directions each variable is stepped in by the code (`i++`, `j -= 1`) */
   moves?: Record<string, { up: boolean; down: boolean }>;
+  /** array methods the code calls on each variable (`push`, `pop`, `shift`, `unshift`), in source order */
+  ops?: Record<string, string[]>;
+  /** variables whose `pop()` / `shift()` sits inside a while loop (body or test): the monotonic-stack shape */
+  popInWhile?: Record<string, boolean>;
+  /** entry-function params the code reads `.next` / `.prev` on (directly or through a simple alias like `cur = head`) */
+  nodeParams?: string[];
+  /** stack/queue variable -> arrays the code indexes by its elements (`nums[stack[stack.length - 1]]`, `temps[st.at(-1)]`) */
+  indexedBy?: Record<string, string[]>;
 }
 
 export type ErrorKind = 'syntax' | 'runtime' | 'limit' | 'timeout' | 'args' | 'nofunction';
@@ -83,4 +91,4 @@ export interface Trace {
 }
 
 export const MAX_STEPS = 5000;
-export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {}, derived: {}, moves: {} });
+export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {} });

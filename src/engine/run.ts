@@ -1,4 +1,6 @@
 import { instrument, parseArgs, SyntaxFailure } from './instrument';
+import { LIST_GLOBALS, prepareArgs } from './lists';
+import type { NodeCtor } from './lists';
 import { createSerializer } from './serialize';
 import { emptyHints, MAX_STEPS } from './types';
 import type { Cond, Frame, Step, Trace, TraceError } from './types';
@@ -27,6 +29,7 @@ function createRuntime(maxSteps: number) {
   const steps: Step[] = [];
   const stack: Frame[] = [];
   let limit = false;
+  let quiet = false; // building arguments with the user's own classes must not show up as steps
   let pending: Cond | undefined; // a ternary's result, attached to the next step
   const frames = () => stack.slice(-64).map((f) => ({ fn: f.fn, line: f.line, ...(f.args ? { args: f.args } : {}) }));
   const take = (step: Step) => {
@@ -53,12 +56,22 @@ function createRuntime(maxSteps: number) {
     get limit() {
       return limit;
     },
+    quietly<T>(fn: () => T): T {
+      quiet = true;
+      try {
+        return fn();
+      } finally {
+        quiet = false;
+      }
+    },
     t(line: number, thunk: () => Record<string, unknown>) {
+      if (quiet) return;
       check();
       if (stack.length) stack[stack.length - 1].line = line;
       steps.push(take({ line, vars: snap(thunk), stack: frames() }));
     },
     c(meta: Omit<Cond, 'value'>, value: unknown, thunk?: () => Record<string, unknown>) {
+      if (quiet) return value;
       const cond: Cond = { ...meta, value: ser.value(value) };
       if (!thunk) pending = cond;
       else {
@@ -70,15 +83,18 @@ function createRuntime(maxSteps: number) {
       return value;
     },
     ret(line: number, value: unknown, thunk: () => Record<string, unknown>) {
+      if (quiet) return value;
       check();
       if (stack.length) stack[stack.length - 1].line = line;
       steps.push(take({ line, vars: snap(thunk), stack: frames(), ret: ser.value(value) }));
       return value;
     },
     enter(fn: string, line: number, args?: unknown[]) {
+      if (quiet) return;
       stack.push({ fn, line, args: args?.map(shortArg) });
     },
     exit() {
+      if (quiet) return;
       stack.pop();
     },
   };
@@ -117,10 +133,16 @@ export function runTrace(source: string, argsSrc: string, maxSteps = MAX_STEPS):
   const rt = createRuntime(maxSteps);
   const last = () => rt.steps[rt.steps.length - 1]?.line;
   try {
-    const factory = new Function('__t', '__ret', '__enter', '__exit', '__c', `${inst.code}\n;return typeof ${inst.fn} === "function" ? ${inst.fn} : undefined;`);
-    const userFn = factory(rt.t, rt.ret, rt.enter, rt.exit, rt.c) as ((...a: unknown[]) => unknown) | undefined;
+    // ListNode / DoublyListNode are offered as globals unless the code declares its own (a parameter would clash with a `class`)
+    const globalNames = (Object.keys(LIST_GLOBALS) as (keyof typeof LIST_GLOBALS)[]).filter((n) => !inst.declared.includes(n));
+    const factory = new Function(
+      '__t', '__ret', '__enter', '__exit', '__c', ...globalNames,
+      `${inst.code}\n;return [typeof ${inst.fn} === "function" ? ${inst.fn} : undefined, typeof ListNode === "function" ? ListNode : undefined];`,
+    );
+    const [userFn, NodeClass] = factory(rt.t, rt.ret, rt.enter, rt.exit, rt.c, ...globalNames.map((n) => LIST_GLOBALS[n])) as [((...a: unknown[]) => unknown) | undefined, NodeCtor | undefined];
     if (!userFn) return { ...head, steps: rt.steps, error: { kind: 'nofunction', message: 'Define a function to visualize it.' } };
-    const result = userFn(...args.values);
+    const callArgs = rt.quietly(() => prepareArgs(args.names, args.values, inst.params, inst.hints.nodeParams ?? [], NodeClass));
+    const result = userFn(...callArgs);
     return { ...head, steps: rt.steps, returned: true, result: rt.ser.value(result) };
   } catch (e) {
     if (rt.limit || e instanceof StepLimit) {

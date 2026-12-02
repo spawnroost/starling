@@ -1,0 +1,15 @@
+{
+  "slug": "reverse-linked-list",
+  "title": "Reverse Linked List",
+  "difficulty": "Easy",
+  "tags": ["linked list"],
+  "description": "Reverse a singly linked list and return the new head. Walk the list once, pointing each node back at the one before it. Lists are written as arrays and become linked nodes (ListNode) before the call.",
+  "args": "head = [1, 2, 3, 4, 5]",
+  "code": "function reverseList(head) {\n  let prev = null;\n  let cur = head;\n\n  while (cur !== null) {\n    const next = cur.next;\n    cur.next = prev;\n    prev = cur;\n    cur = next;\n  }\n  return prev;\n}\n",
+  "tests": [
+    {"args":"head = [1, 2, 3, 4, 5]","expected":"[5, 4, 3, 2, 1]"},
+    {"args":"head = [1, 2]","expected":"[2, 1]"},
+    {"args":"head = [7]","expected":"[7]"},
+    {"args":"head = []","expected":"null"}
+  ]
+}

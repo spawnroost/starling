@@ -134,3 +134,38 @@ Goal: users create/organize their own programs in folders; built-in problems bec
   - Workspace for an example: add a "Copy to My files" IconButton. For user files: no difficulty badge, no description line, Reset resets to the new-file template.
   - Selected item highlighted; `store.saveProblem` stores the open slug (works for f- slugs).
 - Use existing design tokens/primitives (`src/design`), lucide icons, match current look. Accessible: tree uses role=tree/treeitem, arrow-key navigation.
+
+## M2 spec (2026-12-02)
+Built in two parts. Each part: unit tests for new pure logic, `npx tsc --noEmit -p .`, `npm test`, `npm run build` green. Keep the existing look (tokens in src/design/tokens.css, framer-motion SPRING/FADE as in src/viz/Renderers.tsx). Respect reduced motion.
+
+### Part A: stack / queue / deque / monotonic + linked lists
+**Static hints (src/engine/instrument.ts -> Hints):** `hints.ops[name]`: the array methods the code calls on each variable (`push`, `pop`, `shift`, `unshift`), and `hints.popInWhile[name]` when `x.pop()`/`x.shift()` sits inside a `while` loop body or test. `hints.nodeParams`: params the code reads `.next`/`.prev` on (`head.next`, `cur = head; cur.next` counts via simple alias of a param).
+
+**Classification (src/viz/infer.ts, new helper file if large):** an array variable becomes
+- `stack`: ops ⊆ {push, pop} with pop present, or name matches /^(stack|stk|st)$/i;
+- `queue`: push + shift, or name /^(queue|q)$/i;
+- `deque`: uses both ends on the same side set (shift+pop, or unshift+pop/shift), or name /^(deque|dq)$/i;
+- `monotonic` flag (stack or deque) when popInWhile and, at every step where length ≥ 2, the contents are sorted (strictly or not) in one direction; compare the elements themselves, or, if every element is an integer index valid for an array the code indexes by them (e.g. `nums[stack[stack.length-1]]`, `temps[st.at(-1)]`), compare the indexed values and show them under each slot. Label "monotonic ↑" / "monotonic ↓".
+Otherwise arrays stay sequences as today. Pointers never attach to stack/queue cards.
+
+**Renderers (src/viz/Renderers.tsx + viz.css):**
+- Stack card: vertical, top at top, `top` tag on the top slot, empty state "empty". Pushed slot slides in from above; popped item fades/lifts out (AnimatePresence keyed by position+value). Long stacks scroll; show count.
+- Queue card: horizontal, `front` tag at left, `back` at right; enqueue slides in at back, dequeue slides out at front.
+- Deque card: horizontal with `front`/`back`, either end animates.
+- Monotonic: badge in card head; if values are indices, show `nums[i]` value small under each slot.
+- Step explanation (src/viz/explain.ts) gets push/pop/shift/unshift phrasing ("push 3 onto stack", "pop 5 (stack top)") when a step's diff shows it; add tests in explain.test.ts.
+
+**Linked lists:**
+- Serializer (src/engine/serialize.ts): following a `next`/`prev` field does not increase depth (still capped by MAX_ITEMS nodes per chain and by `seen` -> `ref` for cycles), so 50-node lists serialize fully.
+- Worker globals: `ListNode(val = 0, next = null)` (LeetCode-compatible, usable with `new`), and `DoublyListNode(val, prev, next)`. If the user's code defines its own ListNode, theirs wins.
+- Args: for a param in `hints.nodeParams`, an array literal argument is converted to a linked list before the call (`head = [1,2,3]`); `null`/`[]` -> null. Optional cycle syntax: `head = [3,2,0,-4], pos = 1` links the tail to index `pos` when the function has no `pos` param (LeetCode 141 style); document in the problem description.
+- Return value that is a list node displays as `[1,2,3]` (and `[...]↺` for cycles) in result/test comparison (helper `listToArray` in src/viz/values.ts with cycle guard).
+- View: collect every object at the step that has a `next` (or `prev`) field (any class name, also plain objects) by id; build chains (follow next; a chain starts at a node no other collected node points to; leftovers are cycles). Render a "linked list" card per connected component: boxes `val` with arrows, `null` terminator, a curved back-arrow for a cycle, double arrows when `prev` links agree, a dashed arrow when `prev` disagrees. Variables whose value is a node (head, cur, prev, next, slow, fast, dummy, tail…) are drawn as coloured pointer tags under their node (reuse pointer colours/lanes); `null`-valued node vars show as a tag on the null terminator. Reversal in progress shows as two chains (e.g. `prev` chain and `cur` chain) in separate rows of one card. Nodes keep stable positions across steps where possible (layout by id order of first appearance in the trace) so motion reads as relinking, not reshuffling.
+- These objects must not also appear as generic tree/table views.
+
+### Part B: test cases + problem list
+- Problem JSON gains `tests: { args: string, expected: string, anyOrder?: boolean }[]` (expected is a JS literal, parsed like args values). Add 3–5 tests to each existing example.
+- Workspace: a "Run tests" button (examples only for now) runs every test through the engine without changing the shown trace (a separate run per test, reusing the worker; timeouts/errors reported per test). Results panel: per test ✓/✗, input, expected, got; clicking a test loads its args into the Input box. All pass -> `markSolved(slug)` (sync.ts) and enqueue an attempt with passed=true; any fail -> attempt passed=false (signed-in only, as today).
+- Deep-equal comparison helper (pure, tested): numbers, strings, arrays, nested arrays, objects, linked lists via listToArray, `anyOrder` sorts top-level arrays (and inner arrays' order kept).
+- New examples (JSON files with slug/title/difficulty/tags/description/args/code/tests; starter code is a working solution so it visualizes out of the box): Valid Parentheses (stack), Daily Temperatures (monotonic stack of indices), Sliding Window Maximum (monotonic deque), Number of Recent Calls-style queue or "Moving Average from Data Stream" as a function, Reverse Linked List, Linked List Cycle (fast/slow, pos syntax), Merge Two Sorted Lists (two list params), Middle of the Linked List.
+- Sidebar Examples: group by first tag (collapsible), show difficulty + solved mark; server `problems.ts` reads the same JSON so tags/stats keep working (check it ignores `tests`).

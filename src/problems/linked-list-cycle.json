@@ -1,0 +1,16 @@
+{
+  "slug": "linked-list-cycle",
+  "title": "Linked List Cycle",
+  "difficulty": "Easy",
+  "tags": ["linked list","two pointers"],
+  "description": "Does the list contain a cycle? Move `slow` one step and `fast` two steps: if they ever meet, there is a cycle. To build one, give `pos` (LeetCode style): the tail then links back to the node at index `pos`; -1 means no cycle. Lists are written as arrays and become linked nodes (ListNode) before the call.",
+  "args": "head = [3, 2, 0, -4], pos = 1",
+  "code": "function hasCycle(head) {\n  let slow = head;\n  let fast = head;\n\n  while (fast !== null && fast.next !== null) {\n    slow = slow.next;\n    fast = fast.next.next;\n    if (slow === fast) {\n      return true;\n    }\n  }\n  return false;\n}\n",
+  "tests": [
+    {"args":"head = [3, 2, 0, -4], pos = 1","expected":"true"},
+    {"args":"head = [1, 2], pos = 0","expected":"true"},
+    {"args":"head = [1], pos = -1","expected":"false"},
+    {"args":"head = [1, 2, 3, 4, 5], pos = -1","expected":"false"},
+    {"args":"head = [1, 2, 3, 4, 5], pos = 4","expected":"true"}
+  ]
+}

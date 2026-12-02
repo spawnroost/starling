@@ -159,3 +159,43 @@ button, input { font: inherit; color: inherit; }
 .sb__confirm-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .btn.sb__danger { background: var(--c-error); color: var(--text-on-accent); }
 .btn.sb__danger:hover { background: color-mix(in srgb, var(--c-error) 85%, white); }
+
+/* tests panel (examples) */
+.tests { border-bottom: 1px solid var(--border); }
+.tests__head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); }
+.tests__toggle { display: flex; align-items: center; gap: var(--space-1); flex: 1; min-width: 0; height: var(--control-sm); padding: 0; border: 0; background: none; color: var(--text-muted); font: 500 var(--text-xs) / 1 var(--font-ui); cursor: pointer; }
+.tests__toggle:disabled { cursor: default; }
+.tests__toggle:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+.tests__chev { width: 12px; height: 12px; flex: none; color: var(--text-faint); transition: transform var(--dur-fast) var(--ease); }
+.tests__chev--open { transform: rotate(90deg); }
+.tests__toggle:disabled .tests__chev { opacity: 0; }
+.tests__icon { width: 14px; height: 14px; flex: none; color: var(--text-faint); }
+.tests__sum { margin-left: var(--space-2); padding: 2px 6px; border-radius: var(--radius-full); border: 1px solid var(--border-strong); color: var(--text-muted); font: 500 var(--text-2xs) / 1.2 var(--font-ui); }
+.tests__sum--pass { color: var(--c-success); border-color: color-mix(in srgb, var(--c-success) 40%, transparent); }
+.tests__sum--fail { color: var(--c-error); border-color: color-mix(in srgb, var(--c-error) 40%, transparent); }
+.tests .btn svg { width: 12px; height: 12px; }
+.tests__list { max-height: 188px; margin: 0; padding: 0 0 var(--space-1); overflow-y: auto; list-style: none; }
+.tests__row { display: flex; align-items: flex-start; gap: var(--space-2); width: 100%; padding: 5px var(--space-3); border: 0; background: none; color: var(--text-muted); font: 400 var(--text-xs) / 1.4 var(--font-ui); text-align: left; cursor: pointer; }
+.tests__row:hover { background: var(--bg-hover); }
+.tests__row:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.tests__mark { display: grid; place-items: center; width: 14px; height: 18px; flex: none; }
+.tests__mark svg { width: 13px; height: 13px; }
+.tests__row--pass .tests__mark { color: var(--c-success); }
+.tests__row--fail .tests__mark { color: var(--c-error); }
+.tests__spin { animation: tests-spin 0.9s linear infinite; color: var(--text-faint); }
+@keyframes tests-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tests__spin { animation: none; } }
+.tests__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tests__body code { font: 400 var(--text-xs) / 1.4 var(--font-mono); }
+.tests__args { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tests__cmp { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
+.tests__cmp code { color: var(--text-muted); }
+.tests__cmp em { font-style: normal; }
+.tests__got { color: var(--c-error) !important; }
+.tests__err { color: var(--c-error); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* example groups (first tag) */
+.sb__row--group { padding-left: var(--space-2); color: var(--text-faint); font: 500 var(--text-xs) / 1 var(--font-ui); }
+.sb__row--group:hover { color: var(--text-muted); }
+.sb__row--nested { padding-left: 26px; }
+.sb__count { flex: none; font: 400 var(--text-2xs) / 1 var(--font-ui); color: var(--text-faint); font-variant-numeric: tabular-nums; }

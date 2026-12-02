@@ -13,7 +13,8 @@ import { copyExample, isFileSlug } from './files';
 import { HistoryDrawer } from './HistoryDrawer';
 import { mismatchesProblem } from './mismatch';
 import { store } from './storage';
-import { GUEST_LOCK, useSync } from './sync';
+import { TestsPanel } from './TestsPanel';
+import { GUEST_LOCK, markSolved, recordAttempt, useSync } from './sync';
 
 function useHotkeys(p: ReturnType<typeof usePlayer>) {
   useEffect(() => {
@@ -79,6 +80,10 @@ export function Workspace({ problem, onSignIn, onOpen }: { problem: Problem; onS
   const reset = () => {
     onCode(problem.code);
     onArgs(problem.args);
+  };
+  const onTestsDone = (allPassed: boolean) => {
+    if (allPassed) markSolved(problem.slug);
+    recordAttempt(problem.slug, allPassed);
   };
   const [history, setHistory] = useState(false);
   const isFile = isFileSlug(problem.slug);
@@ -156,6 +161,7 @@ export function Workspace({ problem, onSignIn, onOpen }: { problem: Problem; onS
             actions={trace?.fn ? <span className="fnsig">{trace.fn}({trace.params.join(', ')})</span> : null}
             footer={
               <>
+                {!isFile && problem.tests?.length ? <TestsPanel tests={problem.tests} code={code} onLoadArgs={onArgs} onDone={onTestsDone} /> : null}
                 <div className={`argsbar${argsBad ? ' argsbar--bad' : ''}`}>
                   <label htmlFor="args">Input</label>
                   <input id="args" spellCheck={false} autoComplete="off" value={args} onChange={(e) => onArgs(e.target.value)} placeholder={trace?.params.length ? trace.params.map((p) => `${p} = …`).join(', ') : 'name = value, …'} />

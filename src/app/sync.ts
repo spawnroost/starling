@@ -312,7 +312,15 @@ export function noteEdit(slug: string) {
   }
 }
 
-/** For M2: call when every test case passes. Signed out it only ticks the problem for this page view; uploaded on sign-in. */
+/** Records the result of a "Run tests" run in the attempt history (signed-in only). Call `markSolved` too when it passed. */
+export function recordAttempt(slug: string, passed: boolean) {
+  if (!state.user) return;
+  const e = entryOf(slug);
+  enqueue({ t: 'attempt', slug, code: e.code, args: e.args, passed });
+  void flush();
+}
+
+/** Call when every test case passes. Signed out it only ticks the problem for this page view; uploaded on sign-in. */
 export function markSolved(slug: string) {
   const solved = new Set(state.solved);
   solved.add(slug);

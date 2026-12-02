@@ -1,0 +1,16 @@
+{
+  "slug": "daily-temperatures",
+  "title": "Daily Temperatures",
+  "difficulty": "Medium",
+  "tags": ["monotonic stack","stack"],
+  "description": "For each day, how many days until a warmer temperature? 0 if there is none. Keep a stack of day indices whose temperatures are decreasing; a warmer day resolves everything colder on top.",
+  "args": "temps = [73, 74, 75, 71, 69, 72, 76, 73]",
+  "code": "function dailyTemperatures(temps) {\n  const answer = new Array(temps.length).fill(0);\n  const stack = [];\n\n  for (let i = 0; i < temps.length; i++) {\n    while (stack.length > 0 && temps[stack[stack.length - 1]] < temps[i]) {\n      const j = stack.pop();\n      answer[j] = i - j;\n    }\n    stack.push(i);\n  }\n  return answer;\n}\n",
+  "tests": [
+    {"args":"temps = [73, 74, 75, 71, 69, 72, 76, 73]","expected":"[1, 1, 4, 2, 1, 1, 0, 0]"},
+    {"args":"temps = [30, 40, 50, 60]","expected":"[1, 1, 1, 0]"},
+    {"args":"temps = [30, 60, 90]","expected":"[1, 1, 0]"},
+    {"args":"temps = [90, 80, 70]","expected":"[0, 0, 0]"},
+    {"args":"temps = [55]","expected":"[0]"}
+  ]
+}

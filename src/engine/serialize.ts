@@ -4,6 +4,8 @@ export const MAX_DEPTH = 6;
 export const MAX_ITEMS = 200;
 const MAX_STR = 2000;
 const TRUNC: SVal = { k: 'trunc' };
+/** following one of these fields is a hop along a linked list: it does not use up depth (see MAX_ITEMS hops per chain) */
+const LINK_KEYS = new Set(['next', 'prev']);
 
 /** One serializer per run: a WeakMap gives every object a stable id (o1, o2, ...). */
 export function createSerializer() {
@@ -19,7 +21,7 @@ export function createSerializer() {
   };
 
   // returns `undefined` for unserialisable values; callers decide to skip
-  function ser(v: unknown, depth: number, seen: Set<object>): SVal | typeof SKIP {
+  function ser(v: unknown, depth: number, seen: Set<object>, hops = 0): SVal | typeof SKIP {
     switch (typeof v) {
       case 'function':
         return SKIP;
@@ -40,7 +42,7 @@ export function createSerializer() {
     if (o instanceof RegExp) return String(o);
     const id = idOf(o);
     if (seen.has(o)) return { k: 'ref', id };
-    if (depth > MAX_DEPTH) return TRUNC;
+    if (depth > MAX_DEPTH || hops > MAX_ITEMS) return TRUNC;
     seen.add(o);
     const child = (x: unknown): SVal => {
       const r = ser(x, depth + 1, seen);
@@ -91,7 +93,8 @@ export function createSerializer() {
       } catch {
         continue;
       }
-      const r = ser(val, depth + 1, seen);
+      const link = LINK_KEYS.has(key);
+      const r = ser(val, link ? depth : depth + 1, seen, link ? hops + 1 : 0);
       if (r === SKIP) continue;
       out[key] = r;
       n++;

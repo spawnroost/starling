@@ -9,6 +9,8 @@ export interface Instrumented {
   hints: Hints;
   fn?: string;
   params: string[];
+  /** names the user's code declares at the top level (a user-defined ListNode replaces the built-in one) */
+  declared: string[];
 }
 
 export class SyntaxFailure extends Error {
@@ -20,6 +22,8 @@ export class SyntaxFailure extends Error {
 }
 
 const INDEX_METHODS = new Set(['charAt', 'charCodeAt', 'codePointAt', 'at']);
+const ARRAY_OPS = new Set(['push', 'pop', 'shift', 'unshift']);
+const LINK_FIELDS = new Set(['next', 'prev']);
 // compound statements get no "after" snapshot; their bodies are traced instead
 const NO_AFTER = new Set([
   'FunctionDeclaration', 'ClassDeclaration', 'BlockStatement', 'IfStatement', 'ForStatement',
@@ -40,9 +44,13 @@ function cleanMessage(e: any): { message: string; line?: number } {
  * their value through __ret, and functions maintain a call stack via __enter/__exit.
  */
 export function instrument(source: string): Instrumented {
-  const hints: Hints = { indexOf: {}, indexOfAll: {}, derived: {}, moves: {} };
+  const hints: Hints = { indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {} };
   let fn: string | undefined;
   let params: string[] = [];
+  let declared: string[] = [];
+  const linkReads = new Set<string>(); // identifiers `.next` / `.prev` is read or written on
+  const aliases: [string, string][] = []; // `cur = head` -> ['cur', 'head']
+  const takenFrom = new Map<string, string>(); // `top = stack.at(-1)` -> top: stack
 
   const plugin = ({ types: t }: any) => {
     const addHint = (idx: string, arr: string) => {
@@ -144,10 +152,29 @@ export function instrument(source: string): Instrumented {
       if (node[key] && !t.isBlockStatement(node[key])) node[key] = t.blockStatement([node[key]]);
     };
 
+    /** the variable a stack/queue-ish read comes from: `stack[stack.length - 1]`, `st.at(-1)`, `dq.pop()`, or an alias of one */
+    const linearSource = (n: any): string | null => {
+      if (!n) return null;
+      if (t.isIdentifier(n)) return takenFrom.get(n.name) ?? null;
+      if (t.isMemberExpression(n) && n.computed && t.isIdentifier(n.object)) return n.object.name;
+      if (t.isCallExpression(n) && t.isMemberExpression(n.callee) && !n.callee.computed && t.isIdentifier(n.callee.object) && t.isIdentifier(n.callee.property) && ['at', 'pop', 'shift'].includes(n.callee.property.name))
+        return n.callee.object.name;
+      return null;
+    };
+    const noteAlias = (name: string, value: any) => {
+      if (t.isIdentifier(value)) aliases.push([name, value.name]);
+      const src = linearSource(value);
+      if (src && !t.isIdentifier(value)) takenFrom.set(name, src);
+    };
+    const noteLinkRead = (n: any) => {
+      if (!n.computed && t.isIdentifier(n.object) && t.isIdentifier(n.property) && LINK_FIELDS.has(n.property.name)) linkReads.add(n.object.name);
+    };
+
     return {
       visitor: {
         Program: {
           enter(path: any) {
+            declared = Object.keys(path.scope.bindings);
             // Entry point = a top-level function that no other function calls (helpers like isChar() are
             // called by the main one). Ties keep source order, so a lone function still works as before.
             const cands: { name: string; params: string[] }[] = [];
@@ -186,13 +213,17 @@ export function instrument(source: string): Instrumented {
         },
         VariableDeclarator(path: any) {
           const { id, init } = path.node;
-          if (t.isIdentifier(id) && init) addDerived(id.name, init);
+          if (t.isIdentifier(id) && init) {
+            addDerived(id.name, init);
+            noteAlias(id.name, init);
+          }
         },
         AssignmentExpression(path: any) {
           const { left, right, operator } = path.node;
           if (!t.isIdentifier(left)) return;
           if (operator === '=') {
             addDerived(left.name, right);
+            noteAlias(left.name, right);
             if (t.isBinaryExpression(right) && (right.operator === '+' || right.operator === '-') && (t.isNumericLiteral(right.right) || t.isNumericLiteral(right.left)))
               addMove(left.name, right.operator === '+' ? 'up' : 'down');
           } else if (operator === '+=') addMove(left.name, 'up');
@@ -208,16 +239,33 @@ export function instrument(source: string): Instrumented {
           n.test = condCall('ternary', n.test, path.scope, false);
         },
         MemberExpression(path: any) {
+          noteLinkRead(path.node);
           const { object, property, computed } = path.node;
           if (!computed || !t.isIdentifier(object)) return;
           const idx = indexVar(property);
           if (idx) addHint(idx, object.name);
+          const src = linearSource(property);
+          if (src && src !== object.name) {
+            const all = (hints.indexedBy![src] ??= []);
+            if (!all.includes(object.name)) all.push(object.name);
+          }
+        },
+        OptionalMemberExpression(path: any) {
+          noteLinkRead(path.node);
         },
         CallExpression(path: any) {
           const c = path.node.callee;
-          if (t.isMemberExpression(c) && !c.computed && t.isIdentifier(c.object) && t.isIdentifier(c.property) && INDEX_METHODS.has(c.property.name)) {
-            const idx = indexVar(path.node.arguments[0]);
-            if (idx) addHint(idx, c.object.name);
+          if (t.isMemberExpression(c) && !c.computed && t.isIdentifier(c.object) && t.isIdentifier(c.property)) {
+            const method = c.property.name;
+            if (INDEX_METHODS.has(method)) {
+              const idx = indexVar(path.node.arguments[0]);
+              if (idx) addHint(idx, c.object.name);
+            }
+            if (ARRAY_OPS.has(method)) {
+              const ops = (hints.ops![c.object.name] ??= []);
+              if (!ops.includes(method)) ops.push(method);
+              if ((method === 'pop' || method === 'shift') && path.findParent((p: any) => p.isWhileStatement() || p.isDoWhileStatement())) hints.popInWhile![c.object.name] = true;
+            }
           }
         },
         IfStatement(path: any) {
@@ -311,7 +359,14 @@ export function instrument(source: string): Instrumented {
     const { message, line } = cleanMessage(e);
     throw new SyntaxFailure(message, line);
   }
-  return { code: out.code, hints, fn, params };
+  // params the code treats as linked-list nodes, following `cur = head` aliases to a fixpoint
+  const reads = new Set(linkReads);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [a, b] of aliases) if (reads.has(a) && !reads.has(b)) grew = !!reads.add(b);
+  }
+  hints.nodeParams = params.filter((p) => reads.has(p));
+  return { code: out.code, hints, fn, params, declared };
 }
 
 /** Parse the args bar ("numbers = [2,7], target = 9") into names and values. */

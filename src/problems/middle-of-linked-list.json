@@ -1,0 +1,15 @@
+{
+  "slug": "middle-of-linked-list",
+  "title": "Middle of the Linked List",
+  "difficulty": "Easy",
+  "tags": ["linked list","two pointers"],
+  "description": "Return the middle node of a linked list (the second middle when the length is even). When `fast` reaches the end, `slow` is halfway. Lists are written as arrays and become linked nodes (ListNode) before the call.",
+  "args": "head = [1, 2, 3, 4, 5]",
+  "code": "function middleNode(head) {\n  let slow = head;\n  let fast = head;\n\n  while (fast !== null && fast.next !== null) {\n    slow = slow.next;\n    fast = fast.next.next;\n  }\n  return slow;\n}\n",
+  "tests": [
+    {"args":"head = [1, 2, 3, 4, 5]","expected":"[3, 4, 5]"},
+    {"args":"head = [1, 2, 3, 4, 5, 6]","expected":"[4, 5, 6]"},
+    {"args":"head = [1]","expected":"[1]"},
+    {"args":"head = [1, 2]","expected":"[2]"}
+  ]
+}
