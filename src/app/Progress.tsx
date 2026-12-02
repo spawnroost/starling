@@ -1,7 +1,7 @@
 import { ArrowLeft, Flame, CircleCheck, Trophy } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { Button, IconButton, Panel } from '../design';
-import { allProblems } from '../problems';
+import { isExample, problems } from '../problems';
 import type { Stats } from './api';
 import { refreshStats, useSync } from './sync';
 
@@ -66,9 +66,9 @@ export function Progress({ onBack, onSignIn }: { onBack: () => void; onSignIn: (
   const { user, stats, solved } = useSync();
   useEffect(() => void refreshStats(), [user]);
 
-  const total = allProblems.filter((p) => p.slug !== 'scratch').length;
+  const total = problems.length;
   const tags = stats ? Object.entries(stats.byTag).sort((a, b) => b[1].solved - a[1].solved || a[0].localeCompare(b[0])) : [];
-  const solvedCount = stats?.solvedTotal ?? [...solved].filter((s) => s !== 'scratch').length;
+  const solvedCount = stats?.solvedTotal ?? [...solved].filter(isExample).length;
 
   return (
     <Panel title="Progress" actions={<IconButton size="sm" label="Back to editor" icon={<ArrowLeft />} onClick={onBack} />}>

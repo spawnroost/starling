@@ -15,6 +15,8 @@ export interface PointerInfo {
   color: number; // 1..POINTER_COLORS
   /** converging pointers: which way this one is heading ('up' = towards higher indexes) */
   heading?: 'up' | 'down';
+  /** one step past either end (-1 or length): drawn on a ghost slot, e.g. after a loop exits */
+  out?: boolean;
 }
 export interface SeqView {
   type: 'seq';
@@ -124,9 +126,13 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
     if (typeof v !== 'number' || !Number.isInteger(v) || !isPointerName(name, hints)) continue;
     const candidates = [...(hints.indexOfAll[name] ?? [])];
     if (!(name in hints.indexOf)) candidates.push(...seqs.keys());
-    const target = candidates.map((c) => seqs.get(c)).find((s) => s && v >= 0 && v < s.cells.length);
+    const seqList = candidates.map((c) => seqs.get(c));
+    const inside = seqList.find((s) => s && v >= 0 && v < s.cells.length);
+    // Just past an end (loop exit, `right = n - 1` walking down to -1): still drawn, on a ghost slot.
+    const edge = inside ? undefined : seqList.find((s) => s && !s.truncated && s.cells.length > 0 && (v === -1 || v === s.cells.length));
+    const target = inside ?? edge;
     if (target) {
-      target.pointers.push({ name, index: v, color: colors[name] ?? 1 });
+      target.pointers.push({ name, index: v, color: colors[name] ?? 1, ...(edge ? { out: true } : {}) });
       drawn.add(name);
     } else view.loosePointers.push(name);
   }
@@ -136,7 +142,8 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
     const two = pair ? [byName.get(pair[0])!, byName.get(pair[1])!] : s.pointers.filter((p) => p.name !== 'mid').slice(0, 2);
     if (two.length !== 2) continue;
     const { role, lo, hi } = classifyPair(trace, two[0].name, two[1].name);
-    if (role === 'window') s.window = [Math.min(two[0].index, two[1].index), Math.max(two[0].index, two[1].index)];
+    const clamp = (i: number) => Math.min(Math.max(i, 0), s.cells.length - 1);
+    if (role === 'window') s.window = [clamp(Math.min(two[0].index, two[1].index)), clamp(Math.max(two[0].index, two[1].index))];
     else if (role === 'converging') {
       const a = two.find((p) => p.name === lo)!;
       const b = two.find((p) => p.name === hi)!;

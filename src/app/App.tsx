@@ -1,9 +1,10 @@
-import { BarChart3, Moon, Sun } from 'lucide-react';
+import { BarChart3, Moon, PanelLeft, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { IconButton, Select, TooltipProvider } from '../design';
-import { allProblems, findProblem } from '../problems';
+import { IconButton, TooltipProvider } from '../design';
 import { AccountMenu } from './AccountMenu';
+import { resolveProblem, useTree } from './files';
 import { Progress } from './Progress';
+import { Sidebar, useSidebar } from './Sidebar';
 import { SignInDialog } from './SignInDialog';
 import { store } from './storage';
 import { GUEST_LOCK, startSync, useSync } from './sync';
@@ -11,12 +12,19 @@ import { Workspace } from './Workspace';
 import './app.css';
 
 export function App() {
-  const [slug, setSlug] = useState(() => findProblem(store.problem() ?? '').slug);
+  const [slug, setSlug] = useState(() => store.problem() ?? '');
   const [theme, setTheme] = useState<string>(() => store.theme() ?? 'dark');
   const [view, setView] = useState<'work' | 'progress'>('work');
   const [signIn, setSignIn] = useState(false);
   const { solved, user, pullRev, ready } = useSync();
-  const problem = findProblem(slug);
+  useTree(); // re-render when files are renamed or deleted
+  const sidebar = useSidebar();
+  const problem = resolveProblem(slug);
+  const open = (s: string) => {
+    setSlug(s);
+    store.saveProblem(s);
+    setView('work');
+  };
 
   useEffect(() => startSync(), []);
   useEffect(() => {
@@ -42,15 +50,7 @@ export function App() {
             <span>Starling</span>
           </div>
           <span className="header__sep" />
-          <Select
-            label="Problem"
-            value={slug}
-            onChange={(s) => {
-              setSlug(s);
-              store.saveProblem(s);
-            }}
-            options={allProblems.map((p) => ({ value: p.slug, label: p.title, hint: p.difficulty, mark: solved.has(p.slug) }))}
-          />
+          <IconButton label={sidebar.open ? 'Hide files' : 'Show files'} icon={<PanelLeft />} aria-pressed={sidebar.open} onClick={sidebar.toggle} />
           <div className="header__right">
             <IconButton label="Progress" icon={<BarChart3 />} lockedReason={user ? undefined : GUEST_LOCK} onClick={() => setView(view === 'progress' ? 'work' : 'progress')} />
             <IconButton label={theme === 'dark' ? 'Light theme' : 'Dark theme'} icon={theme === 'dark' ? <Sun /> : <Moon />} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
@@ -58,7 +58,10 @@ export function App() {
           </div>
         </header>
         <main className="main">
-          {!ready ? null : view === 'progress' && user ? <Progress onBack={() => setView('work')} onSignIn={() => setSignIn(true)} /> : <Workspace key={`${problem.slug}:${pullRev}`} problem={problem} onSignIn={() => setSignIn(true)} />}
+          {sidebar.open && <Sidebar slug={problem.slug} solved={solved} width={sidebar.w} onResize={sidebar.resize} onOpen={open} />}
+          <div className="main__content">
+            {!ready ? null : view === 'progress' && user ? <Progress onBack={() => setView('work')} onSignIn={() => setSignIn(true)} /> : <Workspace key={`${problem.slug}:${pullRev}`} problem={problem} onSignIn={() => setSignIn(true)} onOpen={open} />}
+          </div>
         </main>
         {signIn && <SignInDialog onClose={() => setSignIn(false)} />}
       </div>

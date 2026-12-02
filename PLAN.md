@@ -105,3 +105,32 @@ Follows the spawnroost pattern (`~/projects/spawnroost-handoff.md`, reference ap
 
 ## Delegation
 Opus: plan, trace-engine design, final review. Sonnet: build each milestone from this file. Haiku: seeding problem JSON files.
+
+## File manager (decided 2026-12-02, built before M2)
+Goal: users create/organize their own programs in folders; built-in problems become a read-only "Examples" folder.
+
+**Data model**
+- A user file is a slug `f-<10 random [a-z0-9]>`; a folder id is `d-<10 random>`. File code/args reuse the existing per-slug storage, sync queue, solutions/attempts tables (no new code path).
+- The tree is one JSON doc per user: `{ nodes: Node[], updatedAt }`, `Node = { id, kind: 'file'|'folder', name, parent: string|null, createdAt }`. Last-writer-wins on `updatedAt` (same rule as solutions).
+- Guests: tree in sessionStorage (like guest code). On sign-in (`adoptGuest`) guest nodes are unioned into the account tree (by id), then synced.
+- Old `scratch` slug: on load, if local has `scratch` code, create file "Scratch" with a new f- slug, copy code/args, clear `scratch`. Server keeps accepting `scratch` for old clients.
+
+**Server** (`server/src`)
+- New table `file_trees (user_id pk -> users cascade, tree jsonb not null, updated_at)`; generate a drizzle migration (`npm run db:generate --prefix server`).
+- `GET /api/me/progress` also returns `tree: { nodes, updatedAt } | null`.
+- `PUT /api/tree` body `{ nodes, updatedAt }` zod-validated (≤ 2000 nodes, name 1–120 chars, ids match `^[fd]-[a-z0-9]{10}$`, parent null or a folder id in the set, no cycles); upsert only when newer-or-equal (setWhere like solutions).
+- `slugOf`: accept known problems, `scratch`, and `^f-[a-z0-9]{10}$`. `POST /api/solves/:slug` stays problem-only (404 for f- slugs).
+- `DELETE /api/files/:slug` (f- only): deletes that user's solutions + attempts rows for the slug.
+- Tests in `server/test/api.test.ts` for the above.
+
+**Client**
+- `src/app/files.ts`: tree store (useSyncExternalStore), ops: create file/folder (in a folder), rename, move (reject moving a folder into itself/descendant), delete (recursive; clears local code/args and enqueues `{t:'delfile', slug}` per file), duplicate example -> new file with the example's current code/args. Pure tree helpers unit-tested (`files.test.ts`).
+- `local.ts`: `tree()/setTree()` in codeArea; include `dsav.tree` in ACCOUNT_KEY clearing. `Op` gains `{t:'tree', tree, at}` (newest replaces older in queue) and `{t:'delfile', slug}`.
+- `sync.ts`: merge() pulls/pushes tree by updatedAt; adoptGuest/endSession carry the tree like code. `entryOf` + `findProblem` must resolve f- slugs: `resolveProblem(slug)` -> Problem `{ slug, title: node.name, description: '', args: '', code: NEW_FILE_TEMPLATE }`; unknown slug -> first example.
+- UI: collapsible left **Sidebar** (resizable, ~220px, collapsed state in localStorage) replacing the header Problem `<Select>`.
+  - "Examples" section: built-in problems, difficulty badge + solved mark, read-only (no rename/delete/move).
+  - "My files" section: header buttons New file / New folder; tree with chevrons; click opens; inline rename input (Enter saves, Esc cancels; also F2 and double-click); row hover actions + right-click menu: Rename, New file here, New folder here, Delete; drag-and-drop to move files/folders (drop on folder or on section root). Delete confirms with the in-app `Modal` from `../design`, never window.confirm.
+  - New file gets an inline rename right away; default name "untitled", unique within folder.
+  - Workspace for an example: add a "Copy to My files" IconButton. For user files: no difficulty badge, no description line, Reset resets to the new-file template.
+  - Selected item highlighted; `store.saveProblem` stores the open slug (works for f- slugs).
+- Use existing design tokens/primitives (`src/design`), lucide icons, match current look. Accessible: tree uses role=tree/treeitem, arrow-key navigation.

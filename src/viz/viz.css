@@ -106,3 +106,8 @@
 .ptr__dir { margin: 0 2px; opacity: 0.85; }
 .chip__from { color: var(--text-faint); font-size: var(--text-xs); }
 .cell--ptr.cell--done { border-color: var(--ring); }
+
+/* ghost slot: a pointer one step past either end (e.g. after the loop exits) */
+.cell--ghost { border: 1px dashed var(--border-strong); background: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--border) 45%, transparent) 5px 6px); }
+.seq__idx span.seq__idx--ghost { opacity: 0.55; font-style: italic; }
+.ptr--out .ptr__label { border-style: dashed; opacity: 0.8; }

@@ -24,12 +24,14 @@ vi.stubGlobal('window', { addEventListener: () => {} });
 const { local } = await import('./local');
 const { store } = await import('./storage');
 const sync = await import('./sync');
+const files = await import('./files');
 
 beforeEach(() => {
   ls.clear();
   ss.clear();
   fetchMock.mockReset();
   local.setGuest(true);
+  files.reloadTree();
 });
 
 describe('guest storage', () => {
@@ -103,6 +105,27 @@ describe('sign-in / sign-out', () => {
     const puts = fetchMock.mock.calls.filter(([u, i]) => String(u).startsWith('/api/solutions/') && i?.method === 'PUT');
     expect(puts).toHaveLength(1);
     await sync.signOut();
+  });
+
+  it('carries the guest file tree into the account, pushes it, and queues deletes', async () => {
+    const mine = files.createFile(null, { code: 'guest file', args: '' });
+    expect(fetchMock).not.toHaveBeenCalled(); // guests make no server calls
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/auth/sign-in/email') return ok({});
+      if (url === '/api/auth/get-session') return ok({ user });
+      if (url === '/api/me/progress') return ok({ solutions: [], solves: [], stats: null, tree: { nodes: [{ id: 'f-zzzzzzzzzz', kind: 'file', name: 'server file', parent: null, createdAt: 1 }], updatedAt: 5 } });
+      return ok({});
+    });
+    await sync.signInEmail('in', { name: '', email: 't@t.dev', password: 'password1' });
+    expect(ss.getItem('dsav.tree')).toBeNull();
+    expect(files.getTree().nodes.map((n) => n.id).sort()).toEqual([mine.id, 'f-zzzzzzzzzz'].sort());
+    const put = fetchMock.mock.calls.find(([u, i]) => u === '/api/tree' && i?.method === 'PUT');
+    expect(JSON.parse(put![1].body).nodes).toHaveLength(2);
+    files.deleteItem(mine.id);
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => u === `/api/files/${mine.id}` && i?.method === 'DELETE')).toBe(true));
+    await sync.signOut();
+    expect(ls.getItem('dsav.tree')).toBeNull();
+    expect(files.getTree().nodes).toEqual([]);
   });
 
   it('sign-out wipes the account cache from localStorage and resets to starter code', async () => {

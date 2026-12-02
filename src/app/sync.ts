@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
-import { findProblem } from '../problems';
 import { api, type Attempt, type Stats, type User } from './api';
-import { local, type Op } from './local';
+import { bindFilesSink, commitTree, getTree, mergeTrees, migrateScratch, reloadTree, resolveProblem, sanitize, setTreeFromServer } from './files';
+import { local, type Op, type Tree } from './local';
 import { mergeSolutions, mergeSolved, type Entry } from './merge';
 
 const DEBOUNCE_MS = 1500;
@@ -38,13 +38,14 @@ let flushing = false;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
 const entryOf = (slug: string): Entry => {
-  const p = findProblem(slug);
+  const p = resolveProblem(slug);
   return { code: local.code(slug) ?? p.code, args: local.args(slug) ?? p.args, updatedAt: local.stamp(slug) };
 };
 
 function enqueue(op: Op) {
   let q = local.queue();
   if (op.t === 'sol') q = q.filter((o) => !(o.t === 'sol' && o.slug === op.slug)); // newest write per slug replaces older ones
+  if (op.t === 'tree') q = q.filter((o) => o.t !== 'tree'); // the newest tree replaces older ones
   if (op.t === 'ping') {
     const prev = q.find((o) => o.t === 'ping');
     if (prev && prev.t === 'ping') {
@@ -67,6 +68,10 @@ async function send(op: Op): Promise<Response> {
       return api(`/api/attempts/${op.slug}`, { method: 'POST', body: { code: op.code, args: op.args, passed: op.passed } });
     case 'ping':
       return api('/api/activity/ping', { method: 'POST', body: { edits: op.edits } });
+    case 'tree':
+      return api('/api/tree', { method: 'PUT', body: { nodes: op.tree.nodes, updatedAt: op.at } });
+    case 'delfile':
+      return api(`/api/files/${op.slug}`, { method: 'DELETE' });
   }
 }
 
@@ -116,8 +121,22 @@ async function fetchStats(): Promise<Stats | null> {
   }
 }
 
+/** Tree: the newer `updatedAt` wins (the server wins a tie). After a guest sign-in the two trees are unioned instead, so neither side's files are lost. */
+function mergeTree(server: Tree | null, guestJoined: boolean) {
+  const mine = getTree();
+  if (!server) {
+    if (mine.nodes.length || mine.updatedAt) enqueue({ t: 'tree', tree: mine, at: mine.updatedAt });
+  } else if (guestJoined) {
+    commitTree(mergeTrees(mine.nodes, sanitize(server.nodes)));
+  } else if (server.updatedAt >= mine.updatedAt) {
+    setTreeFromServer(server);
+  } else {
+    enqueue({ t: 'tree', tree: mine, at: mine.updatedAt });
+  }
+}
+
 /** Local -> server merge (per slug, newer wins), then adopt the server's solved set. */
-async function merge() {
+async function merge(guestJoined = false) {
   patch({ status: 'syncing' });
   let res: Response;
   try {
@@ -126,9 +145,15 @@ async function merge() {
     return scheduleRetry();
   }
   if (!res.ok) return scheduleRetry();
-  const data = (await res.json()) as { solutions: (Entry & { slug: string })[]; solves: { slug: string }[]; stats: Stats };
+  const data = (await res.json()) as { solutions: (Entry & { slug: string })[]; solves: { slug: string }[]; stats: Stats; tree?: Tree | null };
   const server: Record<string, Entry> = Object.fromEntries(data.solutions.map((s) => [s.slug, { code: s.code, args: s.args, updatedAt: s.updatedAt }]));
   const mine: Record<string, Entry> = Object.fromEntries(local.slugs().map((s) => [s, entryOf(s)]));
+  if (data.tree) {
+    // The account already has a file tree, so its old `scratch` pad was migrated (maybe on another device): do not bring it back.
+    delete server.scratch;
+    delete mine.scratch;
+  }
+  mergeTree(data.tree ?? null, guestJoined);
   const plan = mergeSolutions(mine, server);
   for (const slug of plan.pull) {
     local.setCode(slug, server[slug].code);
@@ -139,6 +164,7 @@ async function merge() {
   const solved = mergeSolved([...new Set([...local.solved(), ...state.solved])], data.solves.map((s) => s.slug));
   for (const slug of solved.push) enqueue({ t: 'solve', slug, ...entryOf(slug) });
   local.setSolved(solved.all);
+  migrateScratch();
   patch({ solved: new Set(solved.all), stats: data.stats, pullRev: plan.pull.length ? state.pullRev + 1 : state.pullRev });
   await flush();
 }
@@ -152,18 +178,22 @@ async function loadSession() {
     /* server unreachable: stay local */
   }
   if (user) {
-    adoptGuest();
+    const guestJoined = adoptGuest();
+    reloadTree();
     patch({ user, ready: true, status: 'syncing' });
-    await merge();
+    await merge(guestJoined);
   } else {
     local.setGuest(true);
+    reloadTree();
+    migrateScratch();
     patch({ user: null, ready: true, status: 'local' });
   }
 }
 
-/** Switches to account mode and moves this tab's guest code into the account cache (newer stamp wins). */
-function adoptGuest() {
+/** Switches to account mode and moves this tab's guest code into the account cache (newer stamp wins). Returns true if the guest had a file tree. */
+function adoptGuest(): boolean {
   const guest = local.guestEntries();
+  const guestTree = local.guestTree();
   local.setGuest(false);
   for (const g of guest) {
     if (g.stamp && g.stamp < local.stamp(g.slug)) continue;
@@ -171,7 +201,15 @@ function adoptGuest() {
     if (g.args !== null) local.setArgs(g.slug, g.args);
     local.setStamp(g.slug, g.stamp || Date.now());
   }
+  let joined = false;
+  if (guestTree && sanitize(guestTree.nodes).length) {
+    // Union by id into the account's cached tree; merge() then reconciles it with the server's.
+    const mine = local.tree();
+    local.setTree({ nodes: mergeTrees(sanitize(mine?.nodes), sanitize(guestTree.nodes)), updatedAt: Date.now() });
+    joined = true;
+  }
   local.clearGuest();
+  return joined;
 }
 
 /** Back to guest mode. `keep` carries this tab's code over (expired session); otherwise it is wiped (sign-out). */
@@ -182,6 +220,7 @@ function endSession(keep: boolean) {
   clearTimeout(retry);
   lastSnapshot.clear();
   pendingEdits = 0;
+  const carryTree = keep ? local.tree() : null;
   const carry = keep ? local.slugs().map((slug) => ({ slug, code: local.code(slug), args: local.args(slug), stamp: local.stamp(slug) })) : [];
   local.clearAccount();
   local.clearGuest();
@@ -191,6 +230,8 @@ function endSession(keep: boolean) {
     if (c.args !== null) local.setArgs(c.slug, c.args);
     local.setStamp(c.slug, c.stamp);
   }
+  if (carryTree) local.setTree(carryTree);
+  reloadTree();
   patch({ user: null, status: 'local', stats: null, solved: new Set(), pullRev: state.pullRev + 1 });
 }
 
@@ -205,6 +246,29 @@ export function startSync() {
     if (state.user) for (const slug of saveTimers.keys()) queueSolution(slug);
   });
 }
+
+/** A user file was deleted: forget its pending writes, then delete its server copy. */
+function dropFile(slug: string) {
+  clearTimeout(saveTimers.get(slug));
+  clearTimeout(idleTimers.get(slug));
+  saveTimers.delete(slug);
+  idleTimers.delete(slug);
+  lastSnapshot.delete(slug);
+  local.setQueue(local.queue().filter((o) => !((o.t === 'sol' || o.t === 'attempt') && o.slug === slug)));
+  if (!state.user) return;
+  enqueue({ t: 'delfile', slug });
+  void flush();
+}
+
+bindFilesSink({
+  tree: (tree) => {
+    if (!state.user) return;
+    enqueue({ t: 'tree', tree, at: tree.updatedAt });
+    void flush();
+  },
+  delFile: dropFile,
+  edit: (slug) => noteEdit(slug),
+});
 
 function queueSolution(slug: string) {
   const e = entryOf(slug);

@@ -41,6 +41,10 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
   view.pointers.forEach((p) => !ringAt.has(p.index) && ringAt.set(p.index, p.color));
   const win = view.window;
   const span = view.span;
+  // Ghost slots for pointers one step past either end.
+  const before = view.pointers.some((p) => p.index < 0) ? 1 : 0;
+  const after = view.pointers.some((p) => p.index >= n) ? 1 : 0;
+  const ghost = (side: string) => <div key={`ghost-${side}`} className="cell cell--ghost" title="out of range" aria-label="out of range" />;
   return (
     <motion.div layout="position" layoutId={`card:${view.id}`} transition={SPRING} className="card">
       <div className="card__head">
@@ -53,9 +57,10 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
           <div className="seq__empty">empty</div>
         ) : (
           <div className="seq__scroll">
-            <div className="seq__inner" style={{ '--cell': `${cell}px`, width: n * pitch - GAP } as CSSProperties}>
-              {win && <motion.div className="seq__window" initial={false} animate={{ x: win[0] * pitch, width: (win[1] - win[0]) * pitch + cell + 10 }} transition={SPRING} />}
+            <div className="seq__inner" style={{ '--cell': `${cell}px`, width: (n + before + after) * pitch - GAP } as CSSProperties}>
+              {win && <motion.div className="seq__window" initial={false} animate={{ x: (win[0] + before) * pitch, width: (win[1] - win[0]) * pitch + cell + 10 }} transition={SPRING} />}
               <div className="seq__cells">
+                {before > 0 && ghost('before')}
                 {view.cells.map((c, i) => {
                   const ring = ringAt.get(i);
                   const inWin = win && i >= win[0] && i <= win[1];
@@ -71,15 +76,18 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
                     </div>
                   );
                 })}
+                {after > 0 && ghost('after')}
               </div>
               <div className="seq__idx">
+                {before > 0 && <span className="seq__idx--ghost">-1</span>}
                 {view.cells.map((_, i) => (
                   <span key={i}>{i}</span>
                 ))}
+                {after > 0 && <span className="seq__idx--ghost">{n}</span>}
               </div>
               <div className="seq__ptrs" style={{ height: laneCount * 28 + 4 }}>
                 {placed.map((p) => (
-                  <motion.div key={p.name} className="ptr" style={{ '--c': ptrVar(p.color) } as CSSProperties} initial={false} animate={{ x: p.index * pitch, y: p.lane * 28 }} transition={SPRING}>
+                  <motion.div key={p.name} className={`ptr${p.out ? ' ptr--out' : ''}`} style={{ '--c': ptrVar(p.color) } as CSSProperties} initial={false} animate={{ x: (p.index + before) * pitch, y: p.lane * 28 }} transition={SPRING}>
                     <span className="ptr__arrow" />
                     <span className="ptr__label">
                       {p.heading === 'down' && <span className="ptr__dir" aria-label="moving left">‹</span>}

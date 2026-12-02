@@ -1,5 +1,5 @@
 import { MotionConfig } from 'framer-motion';
-import { AlertTriangle, History, Info, RotateCcw, WandSparkles } from 'lucide-react';
+import { AlertTriangle, CopyPlus, History, Info, RotateCcw, WandSparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Group, Panel as ResizePanel, Separator } from 'react-resizable-panels';
 import { IconButton, Panel } from '../design';
@@ -9,6 +9,7 @@ import { Player } from '../player/Player';
 import { usePlayer } from '../player/usePlayer';
 import type { Problem } from '../problems';
 import { Visualizer } from '../viz/Visualizer';
+import { copyExample, isFileSlug } from './files';
 import { HistoryDrawer } from './HistoryDrawer';
 import { mismatchesProblem } from './mismatch';
 import { store } from './storage';
@@ -19,7 +20,7 @@ function useHotkeys(p: ReturnType<typeof usePlayer>) {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const el = e.target as HTMLElement | null;
-      if (el?.closest('.cm-editor, input, textarea, select, [role="slider"], [contenteditable="true"], [role="listbox"]')) return;
+      if (el?.closest('.cm-editor, input, textarea, select, [role="slider"], [contenteditable="true"], [role="listbox"], [role="tree"], [role="menu"]')) return;
       if (e.key === ' ' || e.code === 'Space') {
         if (el?.closest('button')) return; // native activation toggles it already
         e.preventDefault();
@@ -37,7 +38,7 @@ function useHotkeys(p: ReturnType<typeof usePlayer>) {
   }, [p]);
 }
 
-export function Workspace({ problem, onSignIn }: { problem: Problem; onSignIn: () => void }) {
+export function Workspace({ problem, onSignIn, onOpen }: { problem: Problem; onSignIn: () => void; onOpen: (slug: string) => void }) {
   const { user } = useSync();
   const [code, setCode] = useState(() => store.code(problem.slug) ?? problem.code);
   const [args, setArgs] = useState(() => store.args(problem.slug) ?? problem.args);
@@ -80,6 +81,21 @@ export function Workspace({ problem, onSignIn }: { problem: Problem; onSignIn: (
     onArgs(problem.args);
   };
   const [history, setHistory] = useState(false);
+  const isFile = isFileSlug(problem.slug);
+  const copy = () => {
+    const node = copyExample(problem.slug);
+    if (node) onOpen(node.id);
+  };
+  // Closed for the rest of this tab's session; a new tab shows the warning again (guest code dies with the tab).
+  const [noteOpen, setNoteOpen] = useState(() => sessionStorage.getItem('dsav.guestnote.closed') !== '1');
+  const closeNote = () => {
+    setNoteOpen(false);
+    try {
+      sessionStorage.setItem('dsav.guestnote.closed', '1');
+    } catch {
+      /* storage unavailable */
+    }
+  };
 
   const err = live.latest?.error;
   const edited = code !== problem.code || args !== problem.args;
@@ -103,21 +119,28 @@ export function Workspace({ problem, onSignIn }: { problem: Problem; onSignIn: (
               <>
                 <IconButton size="sm" label="History" icon={<History />} lockedReason={user ? undefined : GUEST_LOCK} onClick={() => setHistory(true)} />
                 <IconButton size="sm" label="Format code" icon={<WandSparkles />} onClick={format} />
-                <IconButton size="sm" label="Reset to starter code" icon={<RotateCcw />} onClick={reset} disabled={!edited} />
+                {!isFile && <IconButton size="sm" label="Copy to My files" icon={<CopyPlus />} onClick={copy} />}
+                <IconButton size="sm" label={isFile ? 'Reset to the new-file template' : 'Reset to starter code'} icon={<RotateCcw />} onClick={reset} disabled={!edited} />
               </>
             }
           >
             <div className="editor-pane">
-              <p className="desc">{problem.description}</p>
+              {problem.description && <p className="desc">{problem.description}</p>}
               {mismatch && (
                 <p className="mismatch" role="note">
                   <Info aria-hidden />
                   This code doesn't match the selected problem: running it on the current input.
                 </p>
               )}
-              {!user && (
-                <p className="guestnote">
-                  Not signed in: your code is kept only for this tab. Sign in to save it. <button type="button" onClick={onSignIn}>Sign in</button>
+              {!user && noteOpen && (
+                <p className="guestnote" role="note">
+                  <AlertTriangle aria-hidden className="guestnote__icon" />
+                  <span>
+                    Not signed in: your code is kept only for this tab. Sign in to save it. <button type="button" onClick={onSignIn}>Sign in</button>
+                  </span>
+                  <button type="button" className="guestnote__close" aria-label="Dismiss" onClick={closeNote}>
+                    <X aria-hidden />
+                  </button>
                 </p>
               )}
               <div className="editor-pane__cm">

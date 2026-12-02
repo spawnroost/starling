@@ -10,9 +10,9 @@ export function starterSignature(code: string): { name: string; count: number } 
   return { name: pick[1], count: params.split(',').filter((p) => p.trim()).length };
 }
 
-/** True when the code's entry function is not the one the selected problem starts with. Scratch never mismatches. */
+/** True when the code's entry function is not the one the selected example starts with. The user's own files never mismatch. */
 export function mismatchesProblem(problem: Pick<Problem, 'slug' | 'code'>, entry: { fn?: string; params: string[] } | null | undefined): boolean {
-  if (problem.slug === 'scratch' || !entry?.fn) return false;
+  if (problem.slug === 'scratch' || /^f-/.test(problem.slug) || !entry?.fn) return false;
   const sig = starterSignature(problem.code);
   return !!sig && (sig.name !== entry.fn || sig.count !== entry.params.length);
 }

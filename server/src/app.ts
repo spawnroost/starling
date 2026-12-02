@@ -12,7 +12,7 @@ import type { ProblemMeta } from './problems';
 import { createRateLimiter } from './rate-limit';
 import { addDays, computeStreaks, dayIn, validTimezone } from './stats';
 
-const { solutions, attempts, solves, activity } = schema;
+const { solutions, attempts, solves, activity, fileTrees } = schema;
 
 const MAX_CODE = 64 * 1024;
 const KEEP_ATTEMPTS = 50;
@@ -21,6 +21,33 @@ const MAX_PING_EDITS = 20;
 const code = z.string().refine((s) => Buffer.byteLength(s) <= MAX_CODE, 'code too large (max 64 KB)');
 const args = z.string().max(4096);
 const slugParam = z.string().regex(/^[a-z0-9-]{1,80}$/);
+const FILE_SLUG = /^f-[a-z0-9]{10}$/;
+const MAX_NODES = 2000;
+const treeNode = z.object({
+  id: z.string().regex(/^[fd]-[a-z0-9]{10}$/),
+  kind: z.enum(['file', 'folder']),
+  name: z.string().min(1).max(120),
+  parent: z.string().nullable(),
+  createdAt: z.number().int(),
+});
+const treeBody = z
+  .object({ nodes: z.array(treeNode).max(MAX_NODES), updatedAt: z.number().int().optional() })
+  .superRefine((t, ctx) => {
+    const byId = new Map(t.nodes.map((n) => [n.id, n]));
+    const bad = (message: string) => ctx.addIssue({ code: 'custom', message });
+    if (byId.size !== t.nodes.length) return bad('duplicate ids');
+    for (const n of t.nodes) {
+      if ((n.kind === 'file') !== n.id.startsWith('f-')) return bad('id prefix does not match kind');
+      if (n.parent !== null && byId.get(n.parent)?.kind !== 'folder') return bad('parent must be a folder in the set');
+    }
+    for (const n of t.nodes) {
+      const seen = new Set<string>();
+      for (let cur: string | null = n.id; cur; cur = byId.get(cur)?.parent ?? null) {
+        if (seen.has(cur)) return bad('cycle');
+        seen.add(cur);
+      }
+    }
+  });
 const solutionBody = z.object({ code, args, updatedAt: z.number().int().optional() });
 const attemptBody = z.object({ code, args, passed: z.boolean().nullable().optional() });
 const solveBody = z.object({ code, args });
@@ -36,6 +63,7 @@ export interface AppDeps {
 type Vars = { Variables: { userId: string } };
 
 const MAX_BODY = 128 * 1024;
+const MAX_TREE_BODY = 256 * 1024; // 2000 nodes do not fit in 128 KB; Caddy's limit is 256 KB
 const IP_LIMIT_PER_MIN = 300;
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -43,7 +71,7 @@ export function createApp({ db, auth, env, problems }: AppDeps) {
   const app = new Hono<Vars>();
   const allow = createRateLimiter();
   const allowIp = createRateLimiter(IP_LIMIT_PER_MIN);
-  // 'scratch' is the client's free scratch pad, which syncs like a problem.
+  // 'scratch' is the old free scratch pad (kept for old clients); f-xxxxxxxxxx slugs are the user's own files.
   const known = new Set([...problems.map((p) => p.slug), 'scratch']);
 
   const clientIp = (c: Context): string => {
@@ -75,7 +103,7 @@ export function createApp({ db, auth, env, problems }: AppDeps) {
     }
   });
 
-  app.use('/api/*', bodyLimit({ maxSize: MAX_BODY, onError: (c) => c.json({ error: 'payload too large' }, 413) }));
+  app.use('/api/*', (c, next) => bodyLimit({ maxSize: c.req.path === '/api/tree' ? MAX_TREE_BODY : MAX_BODY, onError: (c) => c.json({ error: 'payload too large' }, 413) })(c, next));
   app.use('/api/*', async (c, next) => (allowIp(clientIp(c)) ? next() : c.json({ error: 'rate limited' }, 429)));
 
   // CSRF for our own routes: JSON content type (not sendable by a plain cross-site form) and our own Origin.
@@ -108,7 +136,7 @@ export function createApp({ db, auth, env, problems }: AppDeps) {
   const slugOf = (c: Context<Vars>): { slug: string } | { res: Response } => {
     const r = slugParam.safeParse(c.req.param('slug'));
     if (!r.success) return { res: c.json({ error: 'invalid' }, 400) };
-    if (!known.has(r.data)) return { res: c.json({ error: 'unknown problem' }, 404) };
+    if (!known.has(r.data) && !FILE_SLUG.test(r.data)) return { res: c.json({ error: 'unknown problem' }, 404) };
     return { slug: r.data };
   };
   const tzOf = (c: Context<Vars>) => validTimezone(c.req.header('x-timezone'));
@@ -161,16 +189,40 @@ export function createApp({ db, auth, env, problems }: AppDeps) {
 
   app.get('/api/me/progress', async (c) => {
     const userId = c.get('userId');
-    const [sols, solved, stats] = await Promise.all([
+    const [sols, solved, stats, [treeRow]] = await Promise.all([
       db.select({ slug: solutions.slug, code: solutions.code, args: solutions.args, updatedAt: solutions.updatedAt }).from(solutions).where(eq(solutions.userId, userId)),
       db.select().from(solves).where(eq(solves.userId, userId)),
       computeStats(userId, tzOf(c)),
+      db.select().from(fileTrees).where(eq(fileTrees.userId, userId)),
     ]);
     return c.json({
       solutions: sols.map((s) => ({ ...s, updatedAt: s.updatedAt.getTime() })),
       solves: solved.map((s) => ({ slug: s.slug, firstSolvedAt: s.firstSolvedAt.getTime(), lastSolvedAt: s.lastSolvedAt.getTime(), times: s.times })),
       stats,
+      tree: treeRow ? { nodes: treeRow.tree as unknown[], updatedAt: treeRow.updatedAt.getTime() } : null,
     });
+  });
+
+  app.put('/api/tree', async (c) => {
+    const body = await parse(c, treeBody);
+    if (!body) return c.json({ error: 'invalid' }, 400);
+    const userId = c.get('userId');
+    const at = new Date(Math.min(body.updatedAt ?? Date.now(), Date.now()));
+    // Same rule as solutions: only a newer-or-equal write replaces the stored tree.
+    await db
+      .insert(fileTrees)
+      .values({ userId, tree: body.nodes, updatedAt: at })
+      .onConflictDoUpdate({ target: fileTrees.userId, set: { tree: body.nodes, updatedAt: at }, setWhere: sql`${fileTrees.updatedAt} <= excluded.updated_at` });
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/files/:slug', async (c) => {
+    const slug = c.req.param('slug');
+    if (!FILE_SLUG.test(slug)) return c.json({ error: 'invalid' }, 400);
+    const userId = c.get('userId');
+    await db.delete(solutions).where(and(eq(solutions.userId, userId), eq(solutions.slug, slug)));
+    await db.delete(attempts).where(and(eq(attempts.userId, userId), eq(attempts.slug, slug)));
+    return c.json({ ok: true });
   });
 
   app.get('/api/stats', async (c) => c.json(await computeStats(c.get('userId'), tzOf(c))));
@@ -214,6 +266,7 @@ export function createApp({ db, auth, env, problems }: AppDeps) {
   app.post('/api/solves/:slug', async (c) => {
     const s = slugOf(c);
     if ('res' in s) return s.res;
+    if (!known.has(s.slug)) return c.json({ error: 'unknown problem' }, 404); // solves are for built-in problems only
     const body = await parse(c, solveBody);
     if (!body) return c.json({ error: 'invalid' }, 400);
     const userId = c.get('userId');

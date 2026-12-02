@@ -47,15 +47,29 @@ const json = <T,>(k: string, fallback: T): T => {
 };
 
 const SLUG_KEY = /^dsav\.(?:code|args)\.(.+)$/;
-const ACCOUNT_KEY = /^dsav\.(?:code\.|args\.|ts\.|queue$|solved$)/;
+const ACCOUNT_KEY = /^dsav\.(?:code\.|args\.|ts\.|tree$|queue$|solved$)/;
 
 let guest = true;
+
+export interface TreeNode {
+  id: string;
+  kind: 'file' | 'folder';
+  name: string;
+  parent: string | null;
+  createdAt: number;
+}
+export interface Tree {
+  nodes: TreeNode[];
+  updatedAt: number;
+}
 
 export type Op =
   | { t: 'sol'; slug: string; code: string; args: string; at: number }
   | { t: 'solve'; slug: string; code: string; args: string }
   | { t: 'attempt'; slug: string; code: string; args: string; passed: boolean | null }
-  | { t: 'ping'; edits: number };
+  | { t: 'ping'; edits: number }
+  | { t: 'tree'; tree: Tree; at: number }
+  | { t: 'delfile'; slug: string };
 
 export interface Saved {
   slug: string;
@@ -74,6 +88,19 @@ export const local = {
   setArgs: (slug: string, v: string) => set(codeArea(), `dsav.args.${slug}`, v),
   clearCode: (slug: string) => del(codeArea(), `dsav.code.${slug}`),
   clearArgs: (slug: string) => del(codeArea(), `dsav.args.${slug}`),
+  /** Removes a user file's code, args and stamp. */
+  clearFile: (slug: string) => {
+    del(codeArea(), `dsav.code.${slug}`);
+    del(codeArea(), `dsav.args.${slug}`);
+    del(codeArea(), `dsav.ts.${slug}`);
+  },
+  /** The file tree: sessionStorage for guests, localStorage when signed in. Unvalidated; files.ts sanitizes it. */
+  tree: (): Tree | null => readTree(codeArea()),
+  setTree: (t: Tree) => set(codeArea(), 'dsav.tree', JSON.stringify(t)),
+  guestTree: (): Tree | null => readTree('session'),
+  /** Sidebar layout ({ open, w }); a UI preference, so it always lives in localStorage. */
+  sidebar: () => json<{ open?: boolean; w?: number }>('dsav.sidebar', {}),
+  saveSidebar: (v: { open: boolean; w: number }) => set('local', 'dsav.sidebar', JSON.stringify(v)),
   /** When the slug's code/args last changed (ms); 0 if it predates sync. */
   stamp: (slug: string) => Number(get(codeArea(), `dsav.ts.${slug}`) ?? 0) || 0,
   setStamp: (slug: string, at: number) => set(codeArea(), `dsav.ts.${slug}`, String(at)),
@@ -94,6 +121,15 @@ export const local = {
   saveTheme: (t: string) => set('local', 'dsav.theme', t),
 };
 
+function readTree(a: Area): Tree | null {
+  try {
+    const raw = get(a, 'dsav.tree');
+    const t = raw ? (JSON.parse(raw) as Partial<Tree> | null) : null;
+    return t && Array.isArray(t.nodes) ? { nodes: t.nodes, updatedAt: Number(t.updatedAt) || 0 } : null;
+  } catch {
+    return null;
+  }
+}
 function codeArea(): Area {
   return guest ? 'session' : 'local';
 }
