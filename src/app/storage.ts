@@ -19,6 +19,8 @@ export const store = {
   },
   problem: () => local.problem(),
   saveProblem: (slug: string) => local.saveProblem(slug),
+  recent: () => local.recent(),
+  pushRecent: (slug: string) => local.pushRecent(slug),
   sidebar: () => local.sidebar(),
   saveSidebar: (v: { open: boolean; w: number }) => local.saveSidebar(v),
   theme: () => local.theme(),

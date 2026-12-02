@@ -47,8 +47,9 @@ const json = <T,>(k: string, fallback: T): T => {
 };
 
 const SLUG_KEY = /^dsav\.(?:code|args)\.(.+)$/;
-const ACCOUNT_KEY = /^dsav\.(?:code\.|args\.|ts\.|tree$|queue$|solved$)/;
+const ACCOUNT_KEY = /^dsav\.(?:code\.|args\.|ts\.|tree$|queue$|solved$|recent$)/;
 
+const MAX_RECENT = 10;
 let guest = true;
 
 export interface TreeNode {
@@ -109,12 +110,18 @@ export const local = {
   /** Everything the guest session holds. */
   guestEntries: (): Saved[] => slugsIn('session').map((slug) => ({ slug, code: get('session', `dsav.code.${slug}`), args: get('session', `dsav.args.${slug}`), stamp: Number(get('session', `dsav.ts.${slug}`) ?? 0) || 0 })),
   clearGuest: () => keys('session').filter((k) => ACCOUNT_KEY.test(k)).forEach((k) => del('session', k)),
-  /** Removes every account-cached code/args/stamp/queue/solved key; theme and last problem stay. */
+  /** Removes every account-cached code/args/stamp/queue/solved/recent key; theme and last problem stay. */
   clearAccount: () => keys('local').filter((k) => ACCOUNT_KEY.test(k)).forEach((k) => del('local', k)),
   solved: () => json<string[]>('dsav.solved', []),
   setSolved: (v: string[]) => set('local', 'dsav.solved', JSON.stringify(v)),
   queue: () => json<Op[]>('dsav.queue', []),
   setQueue: (q: Op[]) => (q.length ? set('local', 'dsav.queue', JSON.stringify(q)) : del('local', 'dsav.queue')),
+  /** Most recently opened slugs, newest first (max 10). Slugs are account-specific, so this clears with the account. */
+  recent: () => {
+    const v = json<unknown>('dsav.recent', []);
+    return Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string').slice(0, MAX_RECENT) : [];
+  },
+  pushRecent: (slug: string) => set('local', 'dsav.recent', JSON.stringify([slug, ...local.recent().filter((s) => s !== slug)].slice(0, MAX_RECENT))),
   problem: () => get('local', 'dsav.problem'),
   saveProblem: (slug: string) => set('local', 'dsav.problem', slug),
   theme: () => get('local', 'dsav.theme'),

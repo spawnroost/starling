@@ -1,9 +1,10 @@
-import { Check, ChevronRight, FileCode, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, Trash2 } from 'lucide-react';
+import { Check, ChevronRight, FileCode, FilePlus, Folder, FolderOpen, FolderPlus, Pencil, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, IconButton, Modal } from '../design';
 import { problems, type Problem } from '../problems';
+import { QUICK_OPEN_KBD } from './QuickOpen';
 import { canMove, childrenOf, createFile, createFolder, deleteItem, descendantIds, MAX_NAME, moveItem, renameItem, useTree, type TreeNode } from './files';
 import { store } from './storage';
 
@@ -36,7 +37,7 @@ function groupProblems(list: Problem[]): [string, Problem[]][] {
 
 type MenuState = { x: number; y: number; target: TreeNode | null };
 
-export function Sidebar({ slug, solved, width, onResize, onOpen }: { slug: string; solved: ReadonlySet<string>; width: number; onResize: (w: number) => void; onOpen: (slug: string) => void }) {
+export function Sidebar({ slug, solved, width, revealKey, onResize, onOpen, onSearch }: { slug: string; solved: ReadonlySet<string>; width: number; /** Changes whenever the open file should be revealed, even if it is already the current one. */ revealKey: number; onResize: (w: number) => void; onOpen: (slug: string) => void; onSearch: () => void }) {
   const { nodes } = useTree();
   const [examplesOpen, setExamplesOpen] = useState(true);
   const [closedGroups, setClosedGroups] = useState<ReadonlySet<string>>(() => new Set());
@@ -51,24 +52,28 @@ export function Sidebar({ slug, solved, width, onResize, onOpen }: { slug: strin
   const [focusFile, setFocusFile] = useState<string | null>(null);
   const rootRef = useRef<HTMLElement>(null);
 
-  // Keep the open file visible: expand its ancestors whenever it changes.
+  // Keep the open file visible: expand its ancestors, section and example group whenever it changes or is revealed from quick open.
   useEffect(() => {
     const ids: string[] = [];
     for (let n = nodes.find((x) => x.id === slug); n?.parent; n = nodes.find((x) => x.id === n!.parent)) ids.push(n.parent);
     if (ids.length) setOpenIds((prev) => (ids.every((i) => prev.has(i)) ? prev : new Set([...prev, ...ids])));
+    const example = problems.find((p) => p.slug === slug);
+    if (example) {
+      setExamplesOpen(true);
+      setClosedGroups((prev) => {
+        const g = groupOf(example);
+        if (!prev.has(g)) return prev;
+        const next = new Set(prev);
+        next.delete(g);
+        return next;
+      });
+    } else if (ids.length || nodes.some((x) => x.id === slug)) setFilesOpen(true);
+    if (revealKey) {
+      const raf = requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(slug)}"]`)?.scrollIntoView({ block: 'nearest' }));
+      return () => cancelAnimationFrame(raf);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug]);
-
-  // Same for an example: its group opens when it becomes the current problem.
-  useEffect(() => {
-    const g = groupOf(problems.find((p) => p.slug === slug));
-    setClosedGroups((prev) => {
-      if (!prev.has(g)) return prev;
-      const next = new Set(prev);
-      next.delete(g);
-      return next;
-    });
-  }, [slug]);
+  }, [slug, revealKey]);
 
   const toggleGroup = (g: string) =>
     setClosedGroups((prev) => {
@@ -294,6 +299,7 @@ export function Sidebar({ slug, solved, width, onResize, onOpen }: { slug: strin
               <ChevronRight aria-hidden className={`sb__chev${examplesOpen ? ' sb__chev--open' : ''}`} />
               Examples
             </button>
+            <IconButton size="sm" label="Search files" kbd={QUICK_OPEN_KBD} icon={<Search />} onClick={onSearch} />
           </div>
           {examplesOpen && (
             <div role="tree" aria-label="Examples" onKeyDown={onTreeKey}>

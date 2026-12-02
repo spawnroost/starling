@@ -4,6 +4,7 @@ import { IconButton, TooltipProvider } from '../design';
 import { AccountMenu } from './AccountMenu';
 import { resolveProblem, useTree } from './files';
 import { Progress } from './Progress';
+import { isQuickOpenKey, QuickOpen } from './QuickOpen';
 import { Sidebar, useSidebar } from './Sidebar';
 import { SignInDialog } from './SignInDialog';
 import { store } from './storage';
@@ -16,6 +17,8 @@ export function App() {
   const [theme, setTheme] = useState<string>(() => store.theme() ?? 'dark');
   const [view, setView] = useState<'work' | 'progress'>('work');
   const [signIn, setSignIn] = useState(false);
+  const [quick, setQuick] = useState(false);
+  const [revealKey, setRevealKey] = useState(0);
   const { solved, user, pullRev, ready } = useSync();
   useTree(); // re-render when files are renamed or deleted
   const sidebar = useSidebar();
@@ -23,10 +26,26 @@ export function App() {
   const open = (s: string) => {
     setSlug(s);
     store.saveProblem(s);
+    store.pushRecent(s);
     setView('work');
+  };
+  const openFromSearch = (s: string) => {
+    open(s);
+    setRevealKey((k) => k + 1);
   };
 
   useEffect(() => startSync(), []);
+  // Ctrl/⌘+P opens quick open. Capture phase on window so it also wins while the editor has focus.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!isQuickOpenKey(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setQuick(true);
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, []);
   useEffect(() => {
     if (!user) setView('work');
   }, [user]);
@@ -58,11 +77,12 @@ export function App() {
           </div>
         </header>
         <main className="main">
-          {sidebar.open && <Sidebar slug={problem.slug} solved={solved} width={sidebar.w} onResize={sidebar.resize} onOpen={open} />}
+          {sidebar.open && <Sidebar slug={problem.slug} solved={solved} width={sidebar.w} revealKey={revealKey} onResize={sidebar.resize} onOpen={open} onSearch={() => setQuick(true)} />}
           <div className="main__content">
             {!ready ? null : view === 'progress' && user ? <Progress onBack={() => setView('work')} onSignIn={() => setSignIn(true)} /> : <Workspace key={`${problem.slug}:${pullRev}`} problem={problem} onSignIn={() => setSignIn(true)} onOpen={open} />}
           </div>
         </main>
+        {quick && <QuickOpen solved={solved} onOpen={openFromSearch} onClose={() => setQuick(false)} />}
         {signIn && <SignInDialog onClose={() => setSignIn(false)} />}
       </div>
     </TooltipProvider>

@@ -199,3 +199,27 @@ button, input { font: inherit; color: inherit; }
 .sb__row--group:hover { color: var(--text-muted); }
 .sb__row--nested { padding-left: 26px; }
 .sb__count { flex: none; font: 400 var(--text-2xs) / 1 var(--font-ui); color: var(--text-faint); font-variant-numeric: tabular-nums; }
+
+/* quick open */
+.overlay.qo { align-items: flex-start; justify-content: center; padding-top: 12vh; }
+.sheet.qo__sheet { width: 560px; max-width: calc(100vw - 32px); max-height: min(480px, 76vh); overflow: hidden; }
+.qo__bar { display: flex; align-items: center; gap: var(--space-2); height: 44px; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); flex: none; }
+.qo__searchicon { width: 15px; height: 15px; flex: none; color: var(--text-faint); }
+.qo__input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--text); font: 400 var(--text-md) / 1 var(--font-ui); outline: none; }
+.qo__input::placeholder { color: var(--text-faint); }
+.qo__list { flex: 1; min-height: 0; overflow: auto; padding: var(--space-1); }
+.qo__row { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 30px; padding: 4px var(--space-2); border-radius: var(--radius-md); color: var(--text-muted); font-size: var(--text-sm); cursor: pointer; }
+.qo__row--on { background: var(--accent-soft); color: var(--text); }
+.qo__main { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.qo__icon { width: 14px; height: 14px; flex: none; color: var(--text-faint); }
+.qo__row--on .qo__icon { color: var(--accent); }
+.qo__name { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qo__sub { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-size: var(--text-xs); }
+.qo__main .badge { flex: none; }
+.qo__name + .sb__solved, .qo__name + .badge { margin-left: auto; }
+.qo__name + .sb__solved + .badge, .qo__sub ~ .badge { margin-left: 0; }
+.qo__hit { background: none; color: var(--accent); font-weight: 600; }
+.qo__snip { padding-left: 22px; overflow: hidden; text-overflow: ellipsis; white-space: pre; color: var(--text-faint); font: 400 var(--text-xs) / 1.4 var(--font-mono); }
+.qo__ln { display: inline-block; min-width: 3ch; margin-right: var(--space-2); text-align: right; opacity: 0.7; font-variant-numeric: tabular-nums; }
+.qo__empty { margin: 0; padding: var(--space-6) var(--space-4); text-align: center; color: var(--text-faint); font-size: var(--text-sm); }
+.qo__sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
