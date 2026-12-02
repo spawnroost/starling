@@ -1,9 +1,11 @@
 import { parser } from '@lezer/javascript';
 import type { Composite, SVal, Trace } from '../engine/types';
+import { dsuChange } from './dsu';
 import { prevInFrame } from './frames';
+import { heapChange } from './heaps';
 import { classifyLinear, linearOp } from './linear';
 import type { LinearKind, LinearOp } from './linear';
-import { indexStep, isComposite, isTruthy, resolve, shortVal } from './values';
+import { indexStep, isComposite, isTruthy, resolve, shortVal, show } from './values';
 
 /** A piece of the source line: plain text, or a variable replaced by its current value. */
 export type Seg = { text: string } | { text: string; name: string; value: SVal; color?: number };
@@ -87,6 +89,20 @@ export function linearPhrase(kind: LinearKind, name: string, op: LinearOp, value
   }
 }
 
+/** "push 5 into heap", "pop 1 (heap top)", "sift: swap 3 ↔ 7": what a step did to a heap. */
+export function heapPhrase(kind: 'push' | 'pop' | 'sift', value: SVal, swaps: [SVal, SVal][]): string {
+  const v = show(value, 14);
+  const sift = swaps.length === 1 ? `sift: swap ${show(swaps[0][0], 8)} ↔ ${show(swaps[0][1], 8)}` : `sift: ${swaps.length} swaps`;
+  if (kind === 'sift') return sift;
+  const head = kind === 'push' ? `push ${v} into heap` : `pop ${v} (heap top)`;
+  return swaps.length ? `${head} · ${sift}` : head;
+}
+
+/** "union 3 ∪ 5 (root 5 → 3)", "find(4) compresses path": what a step did to a union-find. */
+export function dsuPhrase(change: NonNullable<ReturnType<typeof dsuChange>>): string {
+  return change.kind === 'union' ? `union ${change.to} ∪ ${change.root} (root ${change.root} → ${change.to})` : `find(${change.i}) compresses path`;
+}
+
 const argsText = (args?: string[]) => (args ? args.join(', ') : '');
 
 export function explainStep(trace: Trace, index: number, colors: Record<string, number> = {}): Explain | null {
@@ -146,6 +162,12 @@ export function explainStep(trace: Trace, index: number, colors: Record<string, 
       out.assigned.push({ name, value: v });
     }
     out.assigned = out.assigned.slice(0, 3);
+  }
+  if (!out.hint && !cond && !isRet && prev) {
+    const heap = heapChange(trace, index);
+    const dsu = heap ? null : dsuChange(trace, index);
+    if (heap) out.hint = heapPhrase(heap.kind, heap.value, heap.swaps);
+    else if (dsu) out.hint = dsuPhrase(dsu);
   }
   if (!out.hint && !cond && !isRet && prev) {
     const prevIdx = indexStep(prev);

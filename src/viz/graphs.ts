@@ -1,4 +1,5 @@
 import type { Composite, SVal, Step, Trace } from '../engine/types';
+import { claimedNames } from './claims';
 import { changedPaths } from './diff';
 import { classifyLinear } from './linear';
 import type { Tag } from './lists';
@@ -118,12 +119,16 @@ export function readGraph(name: string, kind: GraphKind, v: SVal, idx: Map<strin
       });
     } else {
       let max = -1;
+      let min = Infinity;
       for (const r of rows) {
         if (!isInt(r[0]) || !isInt(r[1])) continue;
         max = Math.max(max, r[0], r[1]);
+        min = Math.min(min, r[0], r[1]);
         edges.push(reversed ? { from: String(r[1]), to: String(r[0]) } : { from: String(r[0]), to: String(r[1]), ...(r.length === 3 ? { w: r[2] } : {}) });
       }
-      for (let i = 0; i < (n ?? max + 1); i++) nodes.push(String(i));
+      // 1-indexed edges with no `n`: node 0 does not exist
+      const from = n === undefined && min >= 1 ? 1 : 0;
+      for (let i = from; i < (n ?? max + 1); i++) nodes.push(String(i));
     }
     return { name, kind, nodes, edges };
   }
@@ -271,6 +276,7 @@ export function graphPlan(trace: Trace): GraphPlan | null {
   if (plans.has(trace)) return plans.get(trace)!;
   const linear = classifyLinear(trace);
   const linearNames = new Set(Object.keys(linear));
+  const claimed = claimedNames(trace);
   const kinds = new Map<string, GraphKind>();
   const nodes = new Set<string>();
   const undirected = new Set<string>();
@@ -283,6 +289,7 @@ export function graphPlan(trace: Trace): GraphPlan | null {
     let adjEdges: GEdge[] = [];
     for (const [name, raw] of Object.entries(step.vars)) {
       const v = resolve(raw, idx);
+      if (claimed.has(name)) continue;
       let kind = kinds.get(name);
       if (!kind && isComposite(v)) {
         const k = classifyGraph(trace, name, v, idx, n, linearNames);

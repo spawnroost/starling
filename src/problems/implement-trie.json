@@ -1,0 +1,18 @@
+{
+  "slug": "implement-trie",
+  "title": "Implement Trie (Prefix Tree)",
+  "difficulty": "Medium",
+  "tags": [
+    "trie",
+    "design"
+  ],
+  "description": "Run a list of operations against a trie: insert a word, search for a whole word, or check a prefix (startsWith). The trie is nested objects, one key per letter, with $ marking the end of a word. A cursor (node) walks down it; the path from the root lights up and new nodes fade in. Returns null for inserts, then true / false for the rest.",
+  "args": "ops = [\"insert\", \"search\", \"search\", \"startsWith\", \"insert\", \"search\"], words = [\"apple\", \"apple\", \"app\", \"app\", \"app\", \"app\"]",
+  "code": "function runTrie(ops, words) {\n  const root = {};\n  const out = [];\n  for (let i = 0; i < ops.length; i++) {\n    const word = words[i];\n    let node = root;\n    if (ops[i] === 'insert') {\n      for (const ch of word) {\n        if (!node[ch]) node[ch] = {};\n        node = node[ch];\n      }\n      node.$ = true;\n      out.push(null);\n    } else {\n      let found = true;\n      for (const ch of word) {\n        if (!node[ch]) {\n          found = false;\n          break;\n        }\n        node = node[ch];\n      }\n      out.push(ops[i] === 'search' ? found && node.$ === true : found);\n    }\n  }\n  return out;\n}\n",
+  "tests": [
+    {"args": "ops = [\"insert\", \"search\", \"search\", \"startsWith\", \"insert\", \"search\"], words = [\"apple\", \"apple\", \"app\", \"app\", \"app\", \"app\"]", "expected": "[null, true, false, true, null, true]"},
+    {"args": "ops = [\"insert\", \"insert\", \"search\", \"startsWith\"], words = [\"cat\", \"car\", \"cab\", \"ca\"]", "expected": "[null, null, false, true]"},
+    {"args": "ops = [\"search\", \"startsWith\"], words = [\"a\", \"a\"]", "expected": "[false, false]"},
+    {"args": "ops = [\"insert\", \"search\", \"search\"], words = [\"dog\", \"dog\", \"do\"]", "expected": "[null, true, false]"}
+  ]
+}

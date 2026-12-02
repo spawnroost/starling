@@ -1,0 +1,18 @@
+{
+  "slug": "redundant-connection",
+  "title": "Redundant Connection",
+  "difficulty": "Medium",
+  "tags": [
+    "union-find",
+    "graph"
+  ],
+  "description": "A tree with one extra edge was given as a list of edges. Return the edge that closes a cycle. Union-find: for each edge, find both roots; if they are the same the nodes are already connected, so this edge is the redundant one, otherwise union the two components. The forest of parent pointers shows each union and every path compression.",
+  "args": "edges = [[1, 2], [1, 3], [2, 3]]",
+  "code": "class UnionFind {\n  constructor(n) {\n    this.parent = Array.from({ length: n + 1 }, (_, i) => i);\n    this.rank = new Array(n + 1).fill(0);\n  }\n  find(x) {\n    if (this.parent[x] !== x) this.parent[x] = this.find(this.parent[x]);\n    return this.parent[x];\n  }\n  union(a, b) {\n    const ra = this.find(a);\n    const rb = this.find(b);\n    if (ra === rb) return false;\n    if (this.rank[ra] < this.rank[rb]) this.parent[ra] = rb;\n    else if (this.rank[ra] > this.rank[rb]) this.parent[rb] = ra;\n    else {\n      this.parent[rb] = ra;\n      this.rank[ra]++;\n    }\n    return true;\n  }\n}\n\nfunction findRedundantConnection(edges) {\n  const uf = new UnionFind(edges.length);\n  for (const [a, b] of edges) {\n    const joined = uf.union(a, b);\n    if (!joined) return [a, b];\n  }\n  return [];\n}\n",
+  "tests": [
+    {"args": "edges = [[1, 2], [1, 3], [2, 3]]", "expected": "[2, 3]"},
+    {"args": "edges = [[1, 2], [2, 3], [3, 4], [1, 4], [1, 5]]", "expected": "[1, 4]"},
+    {"args": "edges = [[3, 4], [1, 2], [2, 4], [3, 5], [2, 5]]", "expected": "[2, 5]"},
+    {"args": "edges = [[1, 2], [2, 3], [3, 1]]", "expected": "[3, 1]"}
+  ]
+}

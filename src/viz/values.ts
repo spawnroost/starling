@@ -41,6 +41,9 @@ export function isLinkNode(v: SVal): v is ObjVal {
 }
 
 const isChildren = (x: SVal | undefined) => isComposite(x) && (x.k === 'arr' || x.k === 'ref');
+/** a trie node keeps a `children` array of 26 slots and / or an end-of-word flag: not an n-ary tree node */
+const TRIE_FLAGS = ['isEnd', 'isWord', 'isEndOfWord', 'endOfWord'];
+const looksLikeTrieNode = (o: Record<string, SVal>) => TRIE_FLAGS.some((k) => k in o) || (isComposite(o.children) && o.children.k === 'arr' && o.children.v.length === 26);
 
 /** An object with `left` / `right` links (to objects or null), or a `children` array: a tree node of any class. Linked-list nodes (next/prev) are not. */
 export function isTreeNode(v: SVal): v is ObjVal {
@@ -48,7 +51,7 @@ export function isTreeNode(v: SVal): v is ObjVal {
   const o = v.v;
   if ('next' in o || 'prev' in o) return false;
   if ('left' in o || 'right' in o) return (!('left' in o) || isLinkTarget(o.left)) && (!('right' in o) || isLinkTarget(o.right));
-  return 'children' in o && isChildren(o.children);
+  return 'children' in o && isChildren(o.children) && !looksLikeTrieNode(o);
 }
 
 /** The value a list node shows in its box: `val`, else `value` / `data`, else its first plain field. */
@@ -191,6 +194,11 @@ export function shortVal(v: SVal, idx?: Map<string, Composite>, maxStr = 10): st
       if (list) return `[${list.values.slice(0, 6).map((x) => shortVal(x)).join(',')}${list.values.length > 6 || list.truncated ? ',…' : ''}]${list.cycle ? '↺' : ''}`;
       const tree = treeToArray(r);
       if (tree) return treeText(tree, (x) => shortVal(x), 6);
+      if (r.c) {
+        // a class instance reads as its class: MinHeap(3) for a heap (size of its backing array), else UnionFind
+        const back = /heap|priority/i.test(r.c) ? Object.values(r.v).map((x) => (idx ? resolve(x, idx) : x)).find((x) => isComposite(x) && x.k === 'arr') : undefined;
+        return back && isComposite(back) && back.k === 'arr' ? `${r.c}(${back.v.length})` : r.c;
+      }
       return `{${Object.keys(r.v).length}}`;
     }
     case 'map':

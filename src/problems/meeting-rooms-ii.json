@@ -1,0 +1,20 @@
+{
+  "slug": "meeting-rooms-ii",
+  "title": "Meeting Rooms II",
+  "difficulty": "Medium",
+  "tags": [
+    "intervals",
+    "heap",
+    "sorting"
+  ],
+  "description": "Find the minimum number of rooms needed so no two overlapping meetings share one. Sort by start time and keep a min-heap of the end times of the rooms in use: if the earliest end is not after the new start, that room is free again (pop it); then take a room (push the new end). The heap size at the end is the answer.",
+  "args": "intervals = [[0, 30], [5, 10], [15, 20]]",
+  "code": "function minMeetingRooms(intervals) {\n  intervals.sort((a, b) => a[0] - b[0]);\n  const ends = new MinHeap();\n  for (const [start, end] of intervals) {\n    if (!ends.isEmpty() && ends.peek() <= start) ends.pop();\n    ends.push(end);\n  }\n  return ends.size();\n}\n",
+  "tests": [
+    {"args": "intervals = [[0, 30], [5, 10], [15, 20]]", "expected": "2"},
+    {"args": "intervals = [[7, 10], [2, 4]]", "expected": "1"},
+    {"args": "intervals = [[1, 5], [5, 10]]", "expected": "1"},
+    {"args": "intervals = [[1, 4], [2, 5], [3, 6]]", "expected": "3"},
+    {"args": "intervals = [[1, 2]]", "expected": "1"}
+  ]
+}

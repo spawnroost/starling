@@ -94,7 +94,8 @@ export function createSerializer() {
       } catch {
         continue;
       }
-      const link = LINK_KEYS.has(key);
+      // the entries of a `children` object ({a: node, b: node}: a trie) are hops too
+      const link = LINK_KEYS.has(key) || linkArr;
       const r = ser(val, link ? depth : depth + 1, seen, link ? hops + 1 : 0, key === 'children');
       if (r === SKIP) continue;
       out[key] = r;

@@ -45,7 +45,7 @@ function cleanMessage(e: any): { message: string; line?: number } {
  * their value through __ret, and functions maintain a call stack via __enter/__exit.
  */
 export function instrument(source: string): Instrumented {
-  const hints: Hints = { indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {} };
+  const hints: Hints = { indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {}, heapVars: [], fns: [] };
   let fn: string | undefined;
   let params: string[] = [];
   let declared: string[] = [];
@@ -218,6 +218,10 @@ export function instrument(source: string): Instrumented {
         if (t.isCallExpression(value)) aliases.push([name, src]);
       }
     };
+    /** `heap = new MinHeap()` / `pq = new PriorityQueue(...)` / `h = new MyHeap()` */
+    const noteHeapVar = (name: string, value: any) => {
+      if (t.isNewExpression(value) && t.isIdentifier(value.callee) && /^(MinHeap|MaxHeap|PriorityQueue)$|heap|priority/i.test(value.callee.name) && !hints.heapVars!.includes(name)) hints.heapVars!.push(name);
+    };
     const noteLinkRead = (n: any) => {
       if (n.computed || !t.isIdentifier(n.object) || !t.isIdentifier(n.property)) return;
       if (LINK_FIELDS.has(n.property.name)) linkReads.add(n.object.name);
@@ -270,6 +274,7 @@ export function instrument(source: string): Instrumented {
           if (t.isIdentifier(id) && init) {
             addDerived(id.name, init);
             noteAlias(id.name, init);
+            noteHeapVar(id.name, init);
           }
         },
         AssignmentExpression(path: any) {
@@ -279,6 +284,7 @@ export function instrument(source: string): Instrumented {
           if (operator === '=') {
             addDerived(left.name, right);
             noteAlias(left.name, right);
+            noteHeapVar(left.name, right);
             if (t.isBinaryExpression(right) && (right.operator === '+' || right.operator === '-') && (t.isNumericLiteral(right.right) || t.isNumericLiteral(right.left)))
               addMove(left.name, right.operator === '+' ? 'up' : 'down');
           } else if (operator === '+=') addMove(left.name, 'up');
@@ -442,6 +448,7 @@ export function instrument(source: string): Instrumented {
     }
     return params.filter((p) => reads.has(p));
   };
+  hints.fns = [...fnParams.keys()];
   hints.nodeParams = closure(linkReads);
   hints.treeParams = closure(treeReads);
   return { code: out.code, hints, fn, params, declared };

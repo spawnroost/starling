@@ -208,3 +208,48 @@ Built in two parts, same rules as M2: unit tests for new pure logic; `npx tsc --
 - Cap: 60 nodes drawn, otherwise fall back to the adjacency table.
 
 **Examples:** Number of Islands (DFS flood fill), Rotting Oranges (multi-source BFS), Unique Paths (2D DP with deps), Longest Common Subsequence (2D DP), Climbing Stairs (1D dp), Course Schedule (topological sort, edges + n), Clone Graph is skipped; use Number of Connected Components (edges + n, BFS) instead.
+
+## M4 spec (2026-12-02)
+Built in two parts, same rules as M2/M3: unit tests for new pure logic; `npx tsc --noEmit -p .`, `npm test`, `npm run build` green; tokens from src/design/tokens.css, SPRING/FADE motion, reduced motion respected. Each new view stops the same variable also showing as a sequence/table/JSON tree. New detection lives in its own src/viz/<thing>.ts with tests; infer.ts only dispatches.
+
+### Part A: heap, trie, union-find, intervals
+**Engine**
+- Serializer: objects made by a class (constructor ≠ Object) carry `c: '<ClassName>'` in `{k:'obj'}`; renderers may use it, nothing depends on it being present. Keep old traces/tests working.
+- Worker globals `MinHeap` / `MaxHeap` (user's own wins, like ListNode): `new MinHeap(cmp?)` / `new MaxHeap(cmp?)`, backing array field `heap`, methods `push(x)`, `pop()`, `peek()`, `size()`, `isEmpty()`; items may be numbers or arrays (compared by `[0]`, then `[1]`) unless `cmp` is given. Each sift swap goes through a traced internal `__heapSwap(i,j)` record so the view can animate swaps: store the last swaps of a step as `step.heapOps = [{id, i, j}]` (collected in the worker between `__t` calls; capped 64).
+- Hints: `hints.heapVars`: vars assigned `new MinHeap/MaxHeap/PriorityQueue(...)` or a user class whose name matches /heap|priority/i.
+
+**Heap view (src/viz/heaps.ts + renderer)**
+- Detect: a `c` of MinHeap/MaxHeap, a hinted heap var (use its first array field: `heap`/`data`/`arr`/`items`/`h`), or an array var named /^(heap|pq|minHeap|maxHeap|h)$/i that satisfies the heap property (min or max) at every step where it is non-empty.
+- Card "heap (min|max) · size n": complete binary tree on top (reuse the tidy layout from trees.ts) and the backing array below, cells index-aligned; hovering/active index highlights the same item in both. Swaps from `heapOps` animate as nodes trading places in both views (keyed by item identity: position before the step). Peek (index 0) gets a `top` tag. Items that are arrays show as `[d, node]` compactly.
+- explain.ts: "push 5 into heap", "pop 1 (heap top)", "sift: swap 3 ↔ 7".
+
+**Trie view (src/viz/tries.ts + renderer)**
+- Detect: an object/Map tree where every node has a children container (`children` object/Map/array of 26, or keys that are single chars) plus an optional end flag (`isEnd`/`end`/`isWord`/`word`/`$`); also plain nested objects whose keys are all single chars (`{a:{b:{$:true}}}`). Root = a var holding such a node, or `this.root` of a class instance.
+- Card: tree of character nodes (root shown as •), end-of-word nodes with a ring and the word (if stored) small beneath. A var walking it (`node`/`cur`/`curr`/`p`) is a pointer tag; the path root→cur lights up; nodes created this step fade in. Cap 200 nodes, then "…N more".
+
+**Union-Find view (src/viz/dsu.ts + renderer)**
+- Detect: an int array named /^(parent|par|p|root|fa)$/i (or a class field `parent`) where every value is a valid index, and the code calls a function named /^find$/i (hint `hints.fns` = declared function/method names). Optional `rank`/`size` array of the same length shown as labels.
+- Card: forest of parent pointers (child→parent arrows, roots on top, self-loop not drawn, roots ringed), plus the `parent[]` array below. Changed parent entries flash; when an entry changes to a root several levels up (path compression) animate the node moving up; a union draws the new root edge in the "active" colour for that step. Show component count in the head.
+- explain.ts: "union 3 ∪ 5 (root 5 → 3)", "find(4) compresses path".
+
+**Intervals view (src/viz/intervals.ts + renderer)**
+- Detect: an array of [start, end] numeric pairs with start ≤ end (≥1 item) named /intervals|meetings|merged|res|result|ans|out|events/i, or any such param. A second array of the same shape in scope (merged/result) is drawn as a second lane on the same axis.
+- Card: number line with ticks (auto range over all steps for that var, so the axis never jumps), one bar per interval stacked in rows (greedy row packing), labelled `[s,e]`; the interval at a pointer index (`i`) highlighted; a var named `cur`/`last`/`prev` that is a pair highlights the bar matching it; overlapping bars of the current pair tinted "compare". A numeric var named /^(end|time|t|x|sweep)$/i draws a vertical sweep line.
+
+**Examples (JSON with tests, working starter code):** Kth Largest Element (MinHeap of size k), Merge K Sorted Lists (MinHeap of nodes) or Top K Frequent Elements (heap of [count, num]), Implement Trie (as a function running ops), Number of Provinces or Redundant Connection (union-find), Merge Intervals, Meeting Rooms II (sort + heap of end times).
+
+### Part B: segment/Fenwick tree, bits, sorting bars, "view as…"
+**Segment / Fenwick (src/viz/rangetrees.ts + renderer)**
+- Segment tree: an array named /^(seg|tree|st|segTree)$/i of length 2n/4n (n = another array in scope) and code with a recursive fn with params like (node, l, r) or (i, lo, hi). Draw the tree over ranges: node i covers [l,r] (computed by the standard 1-indexed or 0-indexed recursion layout, whichever fits the observed writes), label `sum`/value and range `[l..r]` small; frames on the stack with a node param light the query/update path; fully covered nodes in the current query get "success", partial "compare".
+- Fenwick: an array named /^(bit|fenwick|tree|fw)$/i of length n+1 with code that uses `i & -i` or `i & (-i)` (hint `hints.lowbit`). Draw index boxes with each index's covered range as a bracket under the base array; the current `i` path (i += i&-i or i -= i&-i) highlighted.
+
+**Bits (src/viz/bits.ts)**
+- Hint `hints.bitVars`: vars used as operands of `& | ^ ~ << >> >>>`. An integer var in it shows as a row of 0/1 cells (width = max bit length over the trace, min 8, max 32), with the decimal value; bits changed since the previous step flash; a mask var (`mask`, `1 << k`) drawn aligned under the value var it is ANDed with. Negative numbers show two's complement 32-bit.
+
+**Sorting bars**
+- An array of numbers that is written in place (swap/assign by index) across steps, ≤ 64 items, and the code has nested loops or a recursive fn (sort shape), or name /^(arr|nums|a)$/ inside a fn named /sort/i -> sequence card gets a "bars" mode (default when detected): bar heights scaled to values (negatives below a baseline), pointer colours on compared indices, a swap animates bars exchanging position (keyed by identity: track value movement between steps); sorted suffix/prefix (positions that will not change again for the rest of the trace) tinted "success". Toggle bars ↔ cells in the card head.
+
+**"View as…" override**
+- Every card head gets a small menu (Radix DropdownMenu, install `@radix-ui/react-dropdown-menu`) listing views valid for that variable's value: cells, bars, stack, queue, deque, heap, grid, graph, intervals, bits, table, JSON. Choice stored per (source fn name + var name) in localStorage key `starling.viewAs`, applied in buildView before inference; "auto" resets. Invalid choices for the current value fall back to auto with a faint note.
+
+**Examples:** Range Sum Query - Mutable (segment tree), Range Sum Query with BIT (same problem, Fenwick solution as a second example), Counting Bits or Single Number (bits), Number of 1 Bits, Bubble Sort and Quick Sort (sorting bars; plain functions returning the array, tests compare sorted output).

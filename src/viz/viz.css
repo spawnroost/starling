@@ -211,3 +211,39 @@
 .gedge__w { fill: var(--text-muted); font: 500 var(--text-2xs) var(--font-mono); }
 @media (prefers-reduced-motion: reduce) { .gcell, .gedge line { transition: none; } }
 .gmarker { fill: var(--text-faint); }
+
+/* heap, trie, union-find, intervals */
+.hnode { display: block; }
+.hnode__t { font-size: var(--text-xs); white-space: nowrap; }
+.hnode__top { position: absolute; top: -8px; left: -4px; padding: 1px 4px; border-radius: var(--radius-full); background: var(--bg-sunken); border: 1px solid var(--c-active); color: var(--c-active); font: 600 var(--text-2xs) / 9px var(--font-ui); text-transform: uppercase; letter-spacing: 0.04em; pointer-events: none; }
+.hnode--hover .tnode__c { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.hcells__wrap { margin-top: var(--space-3); }
+.hcells { position: relative; height: 48px; margin: 0 auto; }
+.hcell { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: var(--hw); height: 44px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-elevated); font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--text); overflow: hidden; transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease); }
+.hcell__i { color: var(--text-faint); font: 400 var(--text-2xs) / 10px var(--font-mono); }
+.hcell__v { white-space: nowrap; }
+.hcell--moved { border-color: var(--c-active); background: color-mix(in srgb, var(--c-active) 14%, var(--bg-elevated)); }
+.hcell--fresh { border-color: var(--c-frontier); background: color-mix(in srgb, var(--c-frontier) 14%, var(--bg-elevated)); }
+.hcell--hover { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.hcell--root { border-color: var(--c-success); }
+.tnode--end .tnode__c { box-shadow: 0 0 0 2px var(--bg-sunken), 0 0 0 3px var(--c-success); border-color: var(--c-success); }
+.tnode--end.tnode--active .tnode__c { box-shadow: 0 0 0 2px var(--bg-sunken), 0 0 0 3px var(--c-active); border-color: var(--c-active); }
+.trie__word { position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%); color: var(--text-faint); font: 400 var(--text-2xs) / 12px var(--font-mono); white-space: nowrap; pointer-events: none; }
+.tnode--root .tnode__c { box-shadow: 0 0 0 2px var(--bg-sunken), 0 0 0 3px var(--c-success); border-color: var(--c-success); }
+.dedge { stroke: var(--border-strong); stroke-width: 1.5; color: var(--border-strong); transition: stroke var(--dur) var(--ease); }
+.dedge--union { stroke: var(--c-active); color: var(--c-active); stroke-width: 2; }
+.dedge--compress { stroke: var(--c-success); color: var(--c-success); stroke-width: 2; }
+.dsu__aux { margin-top: var(--space-2); color: var(--text-faint); font: 400 var(--text-xs) / 1 var(--font-mono); }
+.ivl { display: flex; flex-direction: column; gap: var(--space-2); padding-left: var(--space-5); padding-right: var(--space-5); }
+.ivl__lane { position: relative; }
+.ivl__name { display: block; margin-bottom: 2px; color: var(--text-faint); font: 500 var(--text-2xs) / 12px var(--font-mono); }
+.ivl__track { position: relative; border-bottom: 1px solid var(--border); }
+.ivl__bar { position: absolute; min-width: 22px; display: flex; align-items: center; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-elevated); color: var(--text); font: 500 var(--text-2xs) / 1 var(--font-mono); white-space: nowrap; transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease); }
+.ivl__label { overflow: hidden; text-overflow: clip; }
+.ivl__bar--active { border-color: var(--c-active); box-shadow: 0 0 0 1px var(--c-active); background: color-mix(in srgb, var(--c-active) 16%, var(--bg-elevated)); }
+.ivl__bar--compare { border-color: var(--c-warning); box-shadow: 0 0 0 1px var(--c-warning); background: color-mix(in srgb, var(--c-warning) 22%, var(--bg-elevated)); }
+.ivl__tags { position: absolute; bottom: calc(100% + 1px); left: 0; display: flex; gap: 2px; pointer-events: none; }
+.ivl__sweep { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px dashed var(--c-frontier); pointer-events: none; z-index: 1; }
+.ivl__axis { position: relative; height: 16px; }
+.ivl__tick { position: absolute; top: 2px; transform: translateX(-50%); color: var(--text-faint); font: 400 var(--text-2xs) / 12px var(--font-mono); }
+@media (prefers-reduced-motion: reduce) { .hcell, .dedge, .ivl__bar { transition: none; } }

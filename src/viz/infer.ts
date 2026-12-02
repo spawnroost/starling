@@ -1,15 +1,23 @@
 import type { Composite, Hints, SVal, Step, Trace } from '../engine/types';
 import { changedPaths, changedVars, keyStr } from './diff';
+import { buildDsu } from './dsu';
+import type { DsuView } from './dsu';
 import { prevInFrame } from './frames';
 import { classifyLinear, linearOp } from './linear';
 import type { LinearKind, LinearOp } from './linear';
 import { buildGraphs, graphPlan } from './graphs';
 import type { GraphView } from './graphs';
+import { buildHeaps } from './heaps';
+import type { HeapView } from './heaps';
+import { buildIntervals } from './intervals';
+import type { IntervalsView } from './intervals';
 import { buildGrids } from './grids';
 import type { GridView } from './grids';
 import { buildLists, listPlan } from './lists';
 import type { ListView } from './lists';
 import { classifyPair } from './roles';
+import { buildTries, triePlan } from './tries';
+import type { TrieView } from './tries';
 import { buildTrees, treePlan } from './trees';
 import type { BTreeView } from './trees';
 import { indexStep, isComposite, isTreeNode, nodeLabel, resolve } from './values';
@@ -18,6 +26,10 @@ export type { ListView } from './lists';
 export type { BTreeView } from './trees';
 export type { GraphView } from './graphs';
 export type { GridView } from './grids';
+export type { HeapView } from './heaps';
+export type { TrieView } from './tries';
+export type { DsuView } from './dsu';
+export type { IntervalsView } from './intervals';
 
 export const POINTER_NAMES = /^(i|j|k|l|r|lo|hi|low|high|mid|left|right|start|end|slow|fast|idx|index)$/;
 export const POINTER_COLORS = 6;
@@ -93,7 +105,7 @@ export interface LinearView {
   op?: LinearOp;
 }
 export interface View {
-  items: (SeqView | LinearView | ListView | BTreeView | GridView | GraphView | TableView | TreeView)[];
+  items: (SeqView | LinearView | ListView | BTreeView | GridView | GraphView | HeapView | TrieView | DsuView | IntervalsView | TableView | TreeView)[];
   chips: Chip[];
   /** pointers that could not be drawn on an array (out of range / no target) */
   loosePointers: string[];
@@ -115,6 +127,8 @@ export function pointerColors(trace: Trace): Record<string, number> {
   for (const name of listPlan(trace)?.nodeVars ?? []) if (!(name in out)) out[name] = (n++ % POINTER_COLORS) + 1;
   // ... and so do variables that point at tree nodes (root, node, cur...)
   for (const name of treePlan(trace)?.nodeVars ?? []) if (!(name in out)) out[name] = (n++ % POINTER_COLORS) + 1;
+  // ... and the cursors that walk a trie
+  for (const name of triePlan(trace)?.nodeVars ?? []) if (!(name in out)) out[name] = (n++ % POINTER_COLORS) + 1;
   // ... and the variables that point at graph nodes (node, u, v, cur...)
   for (const name of graphPlan(trace)?.nodeVars ?? []) if (!(name in out)) out[name] = (n++ % POINTER_COLORS) + 1;
   return out;
@@ -141,10 +155,16 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
   const hints = trace.hints;
   const vars: [string, SVal][] = Object.entries(step.vars).map(([k, v]) => [k, resolve(v, idx)]);
 
-  // graphs (adjacency lists, edge lists) and grids / DP tables come first: what they draw is not repeated as a sequence, JSON tree or table
+  // heaps, tries, union-find and intervals, then graphs (adjacency lists, edge lists) and grids / DP tables, come first:
+  // what they draw is not repeated as a sequence, JSON tree or table
+  const heaps = buildHeaps(trace, stepIndex, step, idx);
+  const tries = buildTries(trace, stepIndex, step, idx, colors);
+  const dsu = buildDsu(trace, stepIndex, step, idx);
+  const intervals = buildIntervals(trace, step, idx, colors);
+  const claimed = new Set([...heaps.tagged, ...tries.tagged, ...dsu.tagged, ...intervals.tagged]);
   const graphs = buildGraphs(trace, stepIndex, step, idx, colors);
-  const grids = buildGrids(trace, stepIndex, step, idx, colors, graphs.tagged);
-  const drawn2D = (name: string) => graphs.tagged.has(name) || grids.tagged.has(name);
+  const grids = buildGrids(trace, stepIndex, step, idx, colors, new Set([...graphs.tagged, ...claimed]));
+  const drawn2D = (name: string) => claimed.has(name) || graphs.tagged.has(name) || grids.tagged.has(name);
 
   // sequences: flat arrays always; strings only when something indexes them
   const hintTargets = new Set(Object.values(hints.indexOfAll).flat());
@@ -225,7 +245,9 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
   }
   view.items.push(...seqs.values(), ...linears);
 
-  // grids / DP tables, then the graph
+  // heaps, tries, union-find, intervals; grids / DP tables, then the graph
+  view.items.push(...heaps.views, ...tries.views, ...dsu.views);
+  if (intervals.view) view.items.push(intervals.view);
   view.items.push(...grids.views);
   if (graphs.view) view.items.push(graphs.view);
   for (const t of graphs.tables)

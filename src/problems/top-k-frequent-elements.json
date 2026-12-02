@@ -1,0 +1,19 @@
+{
+  "slug": "top-k-frequent-elements",
+  "title": "Top K Frequent Elements",
+  "difficulty": "Medium",
+  "tags": [
+    "heap",
+    "top-k",
+    "hash-map"
+  ],
+  "description": "Return the k most frequent numbers (any order). Count with a Map, then keep a min-heap of [count, number] pairs of size k: pairs compare by count first, so the least frequent one is always the one that gets popped.",
+  "args": "nums = [1, 1, 1, 2, 2, 3], k = 2",
+  "code": "function topKFrequent(nums, k) {\n  const count = new Map();\n  for (const x of nums) count.set(x, (count.get(x) || 0) + 1);\n\n  const heap = new MinHeap();\n  for (const [num, c] of count) {\n    heap.push([c, num]);\n    if (heap.size() > k) heap.pop();\n  }\n\n  const result = [];\n  while (!heap.isEmpty()) result.push(heap.pop()[1]);\n  return result;\n}\n",
+  "tests": [
+    {"args": "nums = [1, 1, 1, 2, 2, 3], k = 2", "expected": "[1, 2]", "anyOrder": true},
+    {"args": "nums = [1], k = 1", "expected": "[1]", "anyOrder": true},
+    {"args": "nums = [4, 4, 4, 4, 5, 5, 5, 6, 6, 7], k = 3", "expected": "[4, 5, 6]", "anyOrder": true},
+    {"args": "nums = [3, 3, 2, 2, 1], k = 1", "expected": "[3]", "anyOrder": true}
+  ]
+}

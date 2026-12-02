@@ -36,12 +36,21 @@ export interface Cond {
   range?: [number, number];
 }
 
+/** One sift swap made by the built-in MinHeap / MaxHeap: the backing array's id and the two indexes. */
+export interface HeapOp {
+  id: string;
+  i: number;
+  j: number;
+}
+
 export interface Step {
   line: number;
   vars: Record<string, SVal>;
   stack: Frame[];
   ret?: SVal;
   cond?: Cond;
+  /** swaps the built-in heaps made since the previous step (at most 64, oldest dropped) */
+  heapOps?: HeapOp[];
 }
 
 /** `leftChar = input[left].toLowerCase()`: a variable whose value is read out of an array/string cell. */
@@ -80,6 +89,10 @@ export interface Hints {
   deps?: Record<string, number[][]>;
   /** the same, per source line of the assignment (so a base-case write draws no arrows) */
   depsAt?: Record<string, Record<number, number[][]>>;
+  /** variables assigned `new MinHeap/MaxHeap/PriorityQueue(...)`, or an instance of a user class named like a heap / priority queue */
+  heapVars?: string[];
+  /** names of every function / method the code declares (`find`, `union`...) */
+  fns?: string[];
 }
 
 export type ErrorKind = 'syntax' | 'runtime' | 'limit' | 'timeout' | 'args' | 'nofunction';
@@ -103,4 +116,4 @@ export interface Trace {
 }
 
 export const MAX_STEPS = 5000;
-export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {} });
+export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {}, heapVars: [], fns: [] });

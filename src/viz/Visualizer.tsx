@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import type { Trace } from '../engine/types';
 import { Chips, LinearCard, ListCard, SeqCard, TableCard, TreeCard } from './Renderers';
 import { GraphCard, GridCard } from './GridRenderers';
+import { DsuCard, HeapCard, IntervalsCard, TrieCard } from './StructRenderers';
 import { CallsPanel, BTreeCard } from './TreeRenderers';
 import { Crumbs, WhatRan } from './WhatRan';
 import { explainStep } from './explain';
@@ -54,6 +55,14 @@ export function Visualizer({ trace, index, dim }: { trace: Trace | null; index: 
                 return <GridCard key={`g:${it.id}`} view={it} stepKey={shownIndex} />;
               case 'graph':
                 return <GraphCard key={it.id} view={it} stepKey={shownIndex} />;
+              case 'heap':
+                return <HeapCard key={`h:${it.id}`} view={it} stepKey={shownIndex} />;
+              case 'trie':
+                return <TrieCard key={it.id} view={it} stepKey={shownIndex} />;
+              case 'dsu':
+                return <DsuCard key={`d:${it.id}`} view={it} stepKey={shownIndex} />;
+              case 'intervals':
+                return <IntervalsCard key={it.id} view={it} />;
               case 'table':
                 return <TableCard key={`t:${it.name}`} view={it} stepKey={shownIndex} />;
               default:

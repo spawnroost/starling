@@ -1,11 +1,12 @@
 import { instrument, parseArgs, SyntaxFailure } from './instrument';
+import { makeHeapGlobals } from './heap';
 import { LIST_GLOBALS, prepareArgs } from './lists';
 import type { NodeCtor } from './lists';
 import { createSerializer } from './serialize';
 import { prepareTreeArgs, TREE_GLOBALS } from './trees';
 import type { TreeCtor } from './trees';
 import { emptyHints, MAX_STEPS } from './types';
-import type { Cond, Frame, Step, Trace, TraceError } from './types';
+import type { Cond, Frame, HeapOp, Step, Trace, TraceError } from './types';
 
 class StepLimit extends Error {}
 
@@ -38,10 +39,13 @@ function createRuntime(maxSteps: number) {
   let limit = false;
   let quiet = false; // building arguments with the user's own classes must not show up as steps
   let pending: Cond | undefined; // a ternary's result, attached to the next step
+  let swaps: HeapOp[] = []; // heap sift swaps since the last step
   const frames = () => stack.slice(-64).map((f) => ({ fn: f.fn, line: f.line, id: f.id, ...(f.args ? { args: f.args } : {}), ...(f.refs ? { refs: f.refs } : {}) }));
   const take = (step: Step) => {
     if (pending) step.cond = pending;
     pending = undefined;
+    if (swaps.length) step.heapOps = swaps;
+    swaps = [];
     return step;
   };
   const snap = (thunk: () => Record<string, unknown>) => {
@@ -71,6 +75,11 @@ function createRuntime(maxSteps: number) {
         quiet = false;
       }
     },
+    heapSwap(arr: unknown[], i: number, j: number) {
+      if (quiet) return;
+      swaps.push({ id: ser.idOf(arr), i, j });
+      if (swaps.length > 64) swaps.shift();
+    },
     t(line: number, thunk: () => Record<string, unknown>) {
       if (quiet) return;
       check();
@@ -85,7 +94,7 @@ function createRuntime(maxSteps: number) {
         check();
         if (stack.length) stack[stack.length - 1].line = meta.line;
         pending = undefined;
-        steps.push({ line: meta.line, vars: snap(thunk), stack: frames(), cond });
+        steps.push(take({ line: meta.line, vars: snap(thunk), stack: frames(), cond }));
       }
       return value;
     },
@@ -141,8 +150,8 @@ export function runTrace(source: string, argsSrc: string, maxSteps = MAX_STEPS):
   const rt = createRuntime(maxSteps);
   const last = () => rt.steps[rt.steps.length - 1]?.line;
   try {
-    // ListNode / DoublyListNode / TreeNode are offered as globals unless the code declares its own (a parameter would clash with a `class`)
-    const globals: Record<string, unknown> = { ...LIST_GLOBALS, ...TREE_GLOBALS };
+    // ListNode / DoublyListNode / TreeNode / MinHeap / MaxHeap are offered as globals unless the code declares its own (a parameter would clash with a `class`)
+    const globals: Record<string, unknown> = { ...LIST_GLOBALS, ...TREE_GLOBALS, ...makeHeapGlobals(rt.heapSwap) };
     const globalNames = Object.keys(globals).filter((n) => !inst.declared.includes(n));
     const factory = new Function(
       '__t', '__ret', '__enter', '__exit', '__c', ...globalNames,
