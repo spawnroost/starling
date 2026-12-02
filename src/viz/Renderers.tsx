@@ -9,6 +9,7 @@ import type { LinearOp } from './linear';
 import type { ListChainView, Tag } from './lists';
 import { isComposite, show } from './values';
 import './viz.css';
+import { BarsToggle, ViewAsMenu } from './ViewAsMenu';
 
 export const ptrVar = (n: number) => `var(--c-pointer-${n})`;
 
@@ -53,6 +54,8 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
         <span className="card__name">{view.name}</span>
         <span className="card__badge">{view.isString ? 'string' : 'array'}</span>
         <span className="card__meta">{n} {view.isString ? 'chars' : 'items'}</span>
+        {(view.sorting || view.bars) && <BarsToggle name={view.name} bars={!!view.bars} />}
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body">
         {n === 0 ? (
@@ -61,6 +64,9 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
           <div className="seq__scroll">
             <div className="seq__inner" style={{ '--cell': `${cell}px`, width: (n + before + after) * pitch - GAP } as CSSProperties}>
               {win && <motion.div className="seq__window" initial={false} animate={{ x: (win[0] + before) * pitch, width: (win[1] - win[0]) * pitch + cell + 10 }} transition={SPRING} />}
+              {view.bars ? (
+                <BarsRow view={view} bars={view.bars} cell={cell} pitch={pitch} before={before} after={after} ringAt={ringAt} stepKey={stepKey} />
+              ) : (
               <div className="seq__cells">
                 {before > 0 && ghost('before')}
                 {view.cells.map((c, i) => {
@@ -80,6 +86,7 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
                 })}
                 {after > 0 && ghost('after')}
               </div>
+              )}
               <div className="seq__idx">
                 {before > 0 && <span className="seq__idx--ghost">-1</span>}
                 {view.cells.map((_, i) => (
@@ -104,6 +111,38 @@ export function SeqCard({ view, stepKey }: { view: SeqView; stepKey: number }) {
         )}
       </div>
     </motion.div>
+  );
+}
+
+/* ---------- bars: a numeric array drawn as heights (sorting) ---------- */
+const BARS_H = 120;
+const BARS_PAD = 14;
+function BarsRow({ view, bars, cell, pitch, before, after, ringAt, stepKey }: { view: SeqView; bars: NonNullable<SeqView['bars']>; cell: number; pitch: number; before: number; after: number; ringAt: Map<number, number>; stepKey: number }) {
+  const reduced = useReducedMotion();
+  const tr = reduced ? { duration: 0.01 } : SPRING;
+  const span = bars.hi - bars.lo || 1;
+  const zero = BARS_PAD + (bars.hi / span) * BARS_H;
+  const width = (view.cells.length + before + after) * pitch - GAP;
+  return (
+    <div className="seq__bars" style={{ height: BARS_H + 2 * BARS_PAD, width }} role="img" aria-label={`${view.name} as bars`}>
+      <div className="seq__baseline" style={{ top: zero }} />
+      <AnimatePresence initial={false}>
+        {view.cells.map((c, i) => {
+          const v = typeof c === 'number' ? c : 0;
+          const h = Math.max(2, (Math.abs(v) / span) * BARS_H);
+          const top = v >= 0 ? zero - h : zero;
+          const ring = ringAt.get(i);
+          const x = (i + before) * pitch;
+          const cls = ['bar', ring && 'bar--ptr', bars.settled[i] && 'bar--done', v < 0 && 'bar--neg'].filter(Boolean).join(' ');
+          return (
+            <motion.div key={bars.keys[i]} className={cls} style={{ width: cell, ...(ring ? ({ '--ring': ptrVar(ring) } as CSSProperties) : {}) }} initial={{ x, top, height: h, opacity: 0 }} animate={{ x, top, height: h, opacity: 1 }} exit={{ opacity: 0 }} transition={tr}>
+              <span className="bar__v">{String(v)}</span>
+              {view.changed.has(i) && <Glow stepKey={stepKey} />}
+            </motion.div>
+          );
+        })}
+      </AnimatePresence>
+    </div>
   );
 }
 
@@ -148,6 +187,7 @@ export function LinearCard({ view }: { view: LinearView }) {
           </span>
         )}
         <span className="card__meta">{n}{view.truncated ? '+' : ''} {n === 1 ? 'item' : 'items'}</span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body">
         <div className={`lin lin--${vertical ? 'v' : 'h'}`}>
@@ -277,6 +317,7 @@ export function ListCard({ view, stepKey }: { view: ListView; stepKey: number })
         <span className="card__name">{view.name}</span>
         <span className="card__badge">{view.doubly ? 'doubly linked list' : 'linked list'}</span>
         <span className="card__meta">{view.count} {view.count === 1 ? 'node' : 'nodes'}</span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body">
         <div className="list">
@@ -298,6 +339,7 @@ export function TableCard({ view, stepKey }: { view: TableView; stepKey: number 
         <span className="card__name">{view.name}</span>
         <span className="card__badge">{label}</span>
         <span className="card__meta">{view.rows.length} {view.kind === 'set' ? 'members' : 'entries'}</span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="table">
         {view.rows.length === 0 && <div className="table__empty">empty</div>}
@@ -375,6 +417,7 @@ export function TreeCard({ view }: { view: TreeView }) {
       <div className="card__head">
         <span className="card__name">{view.name}</span>
         <span className="card__badge">value</span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="json">
         <JsonNode v={view.value} depth={0} />

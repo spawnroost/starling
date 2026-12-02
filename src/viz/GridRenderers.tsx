@@ -7,6 +7,7 @@ import type { GraphView, GridView } from './infer';
 import { Glow, Value, ptrVar } from './Renderers';
 import { isComposite } from './values';
 import './viz.css';
+import { ViewAsMenu } from './ViewAsMenu';
 
 /** Short text for a grid cell: booleans as T / F, null as a dot, Infinity as ∞. */
 export function cellText(v: SVal): string {
@@ -44,6 +45,7 @@ export function GridCard({ view, stepKey }: { view: GridView; stepKey: number })
           {view.visited !== null ? `${view.visited} visited · ` : ''}
           {view.oneD ? `${view.cols} cells` : `${view.rows}×${view.cols}`}
         </span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body">
         <div className="grid__scroll">
@@ -150,6 +152,7 @@ export function GraphCard({ view, stepKey }: { view: GraphView; stepKey: number 
           {view.visited > 0 ? `${view.visited} visited · ` : ''}
           {n} nodes · {view.edges.length} edges
         </span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body">
         <div className="tcanvas">

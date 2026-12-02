@@ -3,8 +3,11 @@ import { useMemo } from 'react';
 import type { Trace } from '../engine/types';
 import { Chips, LinearCard, ListCard, SeqCard, TableCard, TreeCard } from './Renderers';
 import { GraphCard, GridCard } from './GridRenderers';
+import { BitsCard, FenwickCard, SegTreeCard } from './RangeRenderers';
 import { DsuCard, HeapCard, IntervalsCard, TrieCard } from './StructRenderers';
 import { CallsPanel, BTreeCard } from './TreeRenderers';
+import { ViewAsContext } from './ViewAsMenu';
+import { useViewAsMap } from './viewasStore';
 import { Crumbs, WhatRan } from './WhatRan';
 import { explainStep } from './explain';
 import { helperContext } from './frames';
@@ -17,7 +20,8 @@ export function Visualizer({ trace, index, dim }: { trace: Trace | null; index: 
   const ctx = useMemo(() => (trace ? helperContext(trace, index) : null), [trace, index]);
   // inside a helper the main function's picture stays (dimmed); the helper's own variables go in a small inset
   const shownIndex = ctx?.inHelper ? ctx.mainIndex : index;
-  const view = useMemo(() => (trace ? buildView(trace, shownIndex, colors) : null), [trace, shownIndex, colors]);
+  const viewAs = useViewAsMap();
+  const view = useMemo(() => (trace ? buildView(trace, shownIndex, colors, viewAs) : null), [trace, shownIndex, colors, viewAs]);
   const ex = useMemo(() => (trace ? explainStep(trace, index, colors) : null), [trace, index, colors]);
   const step = trace?.steps[index];
   const locals = useMemo<Chip[]>(
@@ -40,6 +44,7 @@ export function Visualizer({ trace, index, dim }: { trace: Trace | null; index: 
         </div>
       )}
       <div className={`viz__main${inHelper ? ' viz__main--away' : ''}`}>
+        <ViewAsContext.Provider value={view.viewAs}>
         <LayoutGroup>
           {view.items.map((it) => {
             switch (it.type) {
@@ -63,6 +68,12 @@ export function Visualizer({ trace, index, dim }: { trace: Trace | null; index: 
                 return <DsuCard key={`d:${it.id}`} view={it} stepKey={shownIndex} />;
               case 'intervals':
                 return <IntervalsCard key={it.id} view={it} />;
+              case 'segtree':
+                return <SegTreeCard key={it.id} view={it} stepKey={shownIndex} />;
+              case 'fenwick':
+                return <FenwickCard key={it.id} view={it} stepKey={shownIndex} />;
+              case 'bits':
+                return <BitsCard key={it.id} view={it} stepKey={shownIndex} />;
               case 'table':
                 return <TableCard key={`t:${it.name}`} view={it} stepKey={shownIndex} />;
               default:
@@ -71,6 +82,7 @@ export function Visualizer({ trace, index, dim }: { trace: Trace | null; index: 
           })}
           <Chips chips={view.chips} stepKey={shownIndex} />
         </LayoutGroup>
+        </ViewAsContext.Provider>
       </div>
       <CallsPanel trace={trace} index={index} />
     </div>

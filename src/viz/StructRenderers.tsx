@@ -7,6 +7,7 @@ import type { DsuView, HeapView, IntervalsView, TrieView } from './infer';
 import { Glow, Value, ptrVar } from './Renderers';
 import { isComposite, show } from './values';
 import './viz.css';
+import { ViewAsMenu } from './ViewAsMenu';
 
 /** A heap item: numbers as they are, `[d, node]` arrays compactly. */
 const itemText = (v: SVal): string => (isComposite(v) && v.k === 'arr' ? `[${v.v.map((x) => show(x, 5)).join(',')}]` : show(v, 8));
@@ -32,6 +33,7 @@ export function HeapCard({ view, stepKey }: { view: HeapView; stepKey: number })
         <span className="card__name">{view.name}</span>
         <span className="card__badge">{view.kind} heap</span>
         <span className="card__meta">size {view.size}</span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body">
         {view.size === 0 ? (
@@ -101,6 +103,7 @@ export function TrieCard({ view, stepKey }: { view: TrieView; stepKey: number })
         <span className="card__meta">
           {view.words} {view.words === 1 ? 'word' : 'words'} · {view.nodes.length} nodes
         </span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body">
         <div className="tcanvas">
@@ -168,6 +171,7 @@ export function DsuCard({ view, stepKey }: { view: DsuView; stepKey: number }) {
         <span className="card__meta">
           {view.components} {view.components === 1 ? 'component' : 'components'}
         </span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body">
         <div className="tcanvas">
@@ -245,6 +249,7 @@ export function IntervalsCard({ view }: { view: IntervalsView }) {
         <span className="card__name">{view.lanes.map((l) => l.name).join(' · ')}</span>
         <span className="card__badge">intervals</span>
         <span className="card__meta">{view.lanes.map((l) => l.bars.length).join(' / ')}</span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body ivl">
         {view.lanes.map((lane) => {

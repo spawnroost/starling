@@ -1,0 +1,18 @@
+{
+  "slug": "single-number",
+  "title": "Single Number",
+  "difficulty": "Easy",
+  "tags": [
+    "bit manipulation"
+  ],
+  "description": "Every number appears twice except one; find it in O(n) time and O(1) space. XOR cancels equal numbers (x ^ x = 0) and 0 ^ x = x, so XOR-ing everything leaves the single one. Watch the bits of the running result and of each x.",
+  "args": "nums = [4, 1, 2, 1, 2]",
+  "code": "function singleNumber(nums) {\n  let result = 0;\n  for (const x of nums) {\n    result ^= x;\n  }\n  return result;\n}\n",
+  "tests": [
+    {"args": "nums = [2, 2, 1]", "expected": "1"},
+    {"args": "nums = [4, 1, 2, 1, 2]", "expected": "4"},
+    {"args": "nums = [1]", "expected": "1"},
+    {"args": "nums = [7, 3, 5, 3, 7]", "expected": "5"},
+    {"args": "nums = [9, 9, 100, 8, 8]", "expected": "100"}
+  ]
+}

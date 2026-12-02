@@ -93,6 +93,30 @@ export interface Hints {
   heapVars?: string[];
   /** names of every function / method the code declares (`find`, `union`...) */
   fns?: string[];
+  /** variables the lowest set bit is taken of: `i & -i` / `i & (-i)` gives ['i'] (Fenwick trees) */
+  lowbit?: string[];
+  /** variables used as operands of `& | ^ ~ << >> >>>` and their compound assignments (a shift count alone does not count) */
+  bitVars?: string[];
+  /** mask variable -> the variable it is ANDed with (`n & mask`; the mask is the one named like a mask) */
+  bitMasks?: Record<string, string>;
+  /** variable -> the shift count `k` of a `v & (1 << k)` test */
+  bitShifts?: Record<string, string>;
+  /** the code has a loop inside another loop (same function) */
+  nestedLoops?: boolean;
+  /** names of the functions that call themselves (directly, or as `this.name(...)`) */
+  recursive?: string[];
+  /** recursive functions with (node, lo, hi)-like params: the segment-tree recursion; params are positions */
+  rangeFns?: RangeFn[];
+}
+
+/** A recursive function whose params look like (node, l, r) / (i, lo, hi). */
+export interface RangeFn {
+  fn: string;
+  params: string[];
+  /** param positions of the node index and the two range bounds */
+  node: number;
+  lo: number;
+  hi: number;
 }
 
 export type ErrorKind = 'syntax' | 'runtime' | 'limit' | 'timeout' | 'args' | 'nofunction';
@@ -116,4 +140,4 @@ export interface Trace {
 }
 
 export const MAX_STEPS = 5000;
-export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {}, heapVars: [], fns: [] });
+export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {}, heapVars: [], fns: [], lowbit: [], bitVars: [], bitMasks: {}, bitShifts: {}, nestedLoops: false, recursive: [], rangeFns: [] });

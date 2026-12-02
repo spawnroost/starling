@@ -1,10 +1,12 @@
 import type { Composite, Hints, SVal, Step, Trace } from '../engine/types';
+import { buildBits } from './bits';
+import type { BitsView } from './bits';
 import { changedPaths, changedVars, keyStr } from './diff';
 import { buildDsu } from './dsu';
 import type { DsuView } from './dsu';
 import { prevInFrame } from './frames';
 import { classifyLinear, linearOp } from './linear';
-import type { LinearKind, LinearOp } from './linear';
+import type { LinearClass, LinearKind, LinearOp } from './linear';
 import { buildGraphs, graphPlan } from './graphs';
 import type { GraphView } from './graphs';
 import { buildHeaps } from './heaps';
@@ -15,12 +17,18 @@ import { buildGrids } from './grids';
 import type { GridView } from './grids';
 import { buildLists, listPlan } from './lists';
 import type { ListView } from './lists';
+import { buildRangeTrees } from './rangetrees';
+import type { FenwickView, SegTreeView } from './rangetrees';
 import { classifyPair } from './roles';
 import { buildTries, triePlan } from './tries';
 import type { TrieView } from './tries';
 import { buildTrees, treePlan } from './trees';
 import type { BTreeView } from './trees';
+import { barsAt, numericArray, sortingPlan } from './sorting';
+import type { BarsInfo } from './sorting';
 import { indexStep, isComposite, isTreeNode, nodeLabel, resolve } from './values';
+import { genericKinds, orderKinds, resolveChoice, viewAsKey } from './viewas';
+import type { GenericKind, ViewAsInfo, ViewAsMap, ViewKind } from './viewas';
 
 export type { ListView } from './lists';
 export type { BTreeView } from './trees';
@@ -30,6 +38,9 @@ export type { HeapView } from './heaps';
 export type { TrieView } from './tries';
 export type { DsuView } from './dsu';
 export type { IntervalsView } from './intervals';
+export type { BitsView } from './bits';
+export type { SegTreeView, FenwickView } from './rangetrees';
+export type { ViewAsInfo } from './viewas';
 
 export const POINTER_NAMES = /^(i|j|k|l|r|lo|hi|low|high|mid|left|right|start|end|slow|fast|idx|index)$/;
 export const POINTER_COLORS = 6;
@@ -60,6 +71,10 @@ export interface SeqView {
   changed: Set<number>;
   /** cells a derived value (e.g. leftChar = input[left]) was just read from -> pointer colour */
   sourced: Map<number, number>;
+  /** drawn as bars (a sort was detected, or "view as bars") */
+  bars?: BarsInfo;
+  /** the code sorts this array in place: the head offers a bars / cells toggle */
+  sorting?: boolean;
 }
 export interface TableRow {
   key: SVal;
@@ -105,8 +120,10 @@ export interface LinearView {
   op?: LinearOp;
 }
 export interface View {
-  items: (SeqView | LinearView | ListView | BTreeView | GridView | GraphView | HeapView | TrieView | DsuView | IntervalsView | TableView | TreeView)[];
+  items: (SeqView | LinearView | ListView | BTreeView | GridView | GraphView | HeapView | TrieView | DsuView | IntervalsView | SegTreeView | FenwickView | BitsView | TableView | TreeView)[];
   chips: Chip[];
+  /** the "view as…" menu of each card, by variable name */
+  viewAs: Record<string, ViewAsInfo>;
   /** pointers that could not be drawn on an array (out of range / no target) */
   loosePointers: string[];
 }
@@ -141,13 +158,34 @@ const seqLength = (v: SVal): number | null => {
   return null;
 };
 
-export function buildView(trace: Trace, stepIndex: number, colors: Record<string, number> = pointerColors(trace)): View {
-  return buildViewAt(trace, stepIndex, prevInFrame(trace, stepIndex), colors);
+export function buildView(trace: Trace, stepIndex: number, colors: Record<string, number> = pointerColors(trace), viewAs: ViewAsMap = {}): View {
+  return buildViewAt(trace, stepIndex, prevInFrame(trace, stepIndex), colors, viewAs);
 }
 
-function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, colors: Record<string, number>): View {
+const shownKind = (it: View['items'][number]): ViewKind | undefined => {
+  switch (it.type) {
+    case 'seq':
+      return it.bars ? 'bars' : 'cells';
+    case 'linear':
+      return it.kind;
+    case 'heap':
+    case 'grid':
+    case 'graph':
+    case 'intervals':
+    case 'bits':
+      return it.type;
+    case 'table':
+      return 'table';
+    case 'tree':
+      return 'json';
+    default:
+      return undefined;
+  }
+};
+
+function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, colors: Record<string, number>, viewAs: ViewAsMap): View {
   const step: Step | undefined = trace.steps[stepIndex];
-  const view: View = { items: [], chips: [], loosePointers: [] };
+  const view: View = { items: [], chips: [], loosePointers: [], viewAs: {} };
   if (!step) return view;
   const idx = indexStep(step);
   const changed = changedPaths(prev, step);
@@ -161,9 +199,41 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
   const tries = buildTries(trace, stepIndex, step, idx, colors);
   const dsu = buildDsu(trace, stepIndex, step, idx);
   const intervals = buildIntervals(trace, step, idx, colors);
-  const claimed = new Set([...heaps.tagged, ...tries.tagged, ...dsu.tagged, ...intervals.tagged]);
+  const ranges = buildRangeTrees(trace, stepIndex, step, idx, changed);
+  const bits = buildBits(trace, step, prev);
+  const claimed = new Set([...heaps.tagged, ...tries.tagged, ...dsu.tagged, ...intervals.tagged, ...ranges.tagged, ...bits.tagged]);
   const graphs = buildGraphs(trace, stepIndex, step, idx, colors);
   const grids = buildGrids(trace, stepIndex, step, idx, colors, new Set([...graphs.tagged, ...claimed]));
+
+  // "view as…": a stored choice of a generic view (cells, bars, stack, queue, deque, table, JSON) replaces whatever the detectors drew for that variable
+  const valueOf = new Map(vars);
+  const special = new Map<string, ViewKind>();
+  for (const [kind, names] of [['heap', heaps.tagged], ['intervals', intervals.tagged], ['graph', graphs.tagged], ['grid', grids.tagged], ['bits', bits.tagged]] as const) for (const n of names) special.set(n, kind);
+  const resolved = new Map<string, ReturnType<typeof resolveChoice>>();
+  const forced = new Map<string, GenericKind>();
+  for (const [name, v] of vars) {
+    const stored = viewAs[viewAsKey(trace.fn, name)];
+    if (!stored) continue;
+    const r = resolveChoice(stored, genericKinds(v), special.get(name), name);
+    resolved.set(name, r);
+    if (r.kind) forced.set(name, r.kind);
+  }
+  if (forced.size) {
+    const keep = <T extends { name: string }>(xs: T[]) => xs.filter((x) => !forced.has(x.name));
+    heaps.views = keep(heaps.views);
+    tries.views = keep(tries.views);
+    dsu.views = keep(dsu.views);
+    ranges.views = keep(ranges.views);
+    grids.views = keep(grids.views);
+    if (intervals.view) {
+      const lanes = intervals.view.lanes.filter((l) => !forced.has(l.name));
+      intervals.view = lanes.length ? { ...intervals.view, name: lanes[0].name, id: `iv:${lanes[0].name}`, lanes } : null;
+    }
+    if (graphs.view && forced.has(graphs.view.name)) graphs.view = null;
+    for (const set of [heaps.tagged, tries.tagged, dsu.tagged, intervals.tagged, ranges.tagged, graphs.tagged, grids.tagged]) for (const n of forced.keys()) set.delete(n);
+    claimed.clear();
+    for (const set of [heaps.tagged, tries.tagged, dsu.tagged, intervals.tagged, ranges.tagged, bits.tagged]) for (const n of set) claimed.add(n);
+  }
   const drawn2D = (name: string) => claimed.has(name) || graphs.tagged.has(name) || grids.tagged.has(name);
 
   // sequences: flat arrays always; strings only when something indexes them
@@ -171,9 +241,13 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
   const seqs = new Map<string, SeqView>();
   const linear = classifyLinear(trace);
   const linears: LinearView[] = [];
+  const linearNames = new Set<string>();
+  const sorts = sortingPlan(trace);
   for (const [name, v] of vars) {
     if (drawn2D(name)) continue;
-    const cls = linear[name];
+    const fk = forced.get(name);
+    const cls: LinearClass | undefined = fk === 'stack' || fk === 'queue' || fk === 'deque' ? { kind: fk } : fk ? undefined : linear[name];
+    if (fk === 'table' || fk === 'json') continue;
     if (cls && isComposite(v) && v.k === 'arr') {
       // a queue / stack of tree nodes shows the nodes' values
       const label = (x: SVal, at: Map<string, Composite>): SVal => {
@@ -197,6 +271,7 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
         lv.op = linearOp(old.v.map((x) => label(x, prevIdx)), v.v.map((x) => label(x, idx)))?.op;
       }
       linears.push(lv);
+      linearNames.add(name);
       continue;
     }
     if (typeof v === 'string' ? hintTargets.has(name) && v.length > 0 : seqLength(v) !== null) {
@@ -207,7 +282,12 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
       const ch = new Set<number>();
       if (comp) cells.forEach((_, i) => changed.has(`${comp.id}:${i}`) && ch.add(i));
       else if (prev && prev.vars[name] !== v) cells.forEach((c, i) => typeof prev.vars[name] === 'string' && Array.from(prev.vars[name] as string)[i] !== c && ch.add(i));
-      seqs.set(name, { type: 'seq', name, id, isString, cells, truncated: !!comp && comp.v.length > cells.length, pointers: [], changed: ch, sourced: new Map() });
+      const sv: SeqView = { type: 'seq', name, id, isString, cells, truncated: !!comp && comp.v.length > cells.length, pointers: [], changed: ch, sourced: new Map() };
+      // an array the code sorts in place is drawn as bars; "view as" cells / bars overrides
+      const sorting = !!comp && !!sorts?.names.has(name) && numericArray(comp);
+      if (sorting) sv.sorting = true;
+      if (comp && numericArray(comp) && (fk === 'bars' || (!fk && sorting))) sv.bars = barsAt(trace, stepIndex, name, comp);
+      seqs.set(name, sv);
     }
   }
 
@@ -248,6 +328,7 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
   // heaps, tries, union-find, intervals; grids / DP tables, then the graph
   view.items.push(...heaps.views, ...tries.views, ...dsu.views);
   if (intervals.view) view.items.push(intervals.view);
+  view.items.push(...ranges.views, ...bits.views);
   view.items.push(...grids.views);
   if (graphs.view) view.items.push(graphs.view);
   for (const t of graphs.tables)
@@ -265,12 +346,17 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
   const tables: TableView[] = [];
   const trees: TreeView[] = [];
   for (const [name, v] of vars) {
-    if (seqs.has(name) || !isComposite(v) || lists.tagged.has(name) || btrees.tagged.has(name) || drawn2D(name) || (linear[name] && v.k === 'arr')) continue;
-    if (v.k === 'map') {
+    if (seqs.has(name) || !isComposite(v) || lists.tagged.has(name) || btrees.tagged.has(name) || drawn2D(name) || linearNames.has(name)) continue;
+    const fk = forced.get(name);
+    if (fk === 'json') trees.push({ type: 'tree', name, value: v });
+    else if (fk === 'table' && v.k === 'arr') {
+      const rows = v.v.map((x, i) => ({ key: i as SVal, keyStr: String(i), value: x, changed: changed.has(`${v.id}:${i}`) }));
+      tables.push({ type: 'table', kind: 'obj', name, id: v.id, truncated: false, rows });
+    } else if (v.k === 'map') {
       tables.push({ type: 'table', kind: 'map', name, id: v.id, truncated: false, rows: v.v.map(([k, val]) => ({ key: k, keyStr: keyStr(k), value: val, changed: changed.has(`${v.id}:${keyStr(k)}`) })) });
     } else if (v.k === 'set') {
       tables.push({ type: 'table', kind: 'set', name, id: v.id, truncated: false, rows: v.v.map((m) => ({ key: m, keyStr: keyStr(m), value: undefined, changed: changed.has(`${v.id}:${keyStr(m)}`) })) });
-    } else if (v.k === 'obj' && Object.values(v.v).every((x) => !isComposite(x)) && !looksLikeNode(v.v)) {
+    } else if (v.k === 'obj' && (fk === 'table' || (Object.values(v.v).every((x) => !isComposite(x)) && !looksLikeNode(v.v)))) {
       tables.push({ type: 'table', kind: 'obj', name, id: v.id, truncated: false, rows: Object.entries(v.v).map(([k, val]) => ({ key: k, keyStr: k, value: val, changed: changed.has(`${v.id}:${k}`) })) });
     } else if (v.k === 'ref' || v.k === 'trunc') {
       view.chips.push({ name, value: v, changed: false });
@@ -282,7 +368,7 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
 
   // primitives as chips (pointer integers keep their colour)
   for (const [name, v] of vars) {
-    if (isComposite(v) || seqs.has(name) || lists.tagged.has(name) || btrees.tagged.has(name)) continue;
+    if (isComposite(v) || seqs.has(name) || lists.tagged.has(name) || btrees.tagged.has(name) || bits.tagged.has(name)) continue;
     const d = hints.derived?.[name];
     const chip: Chip = { name, value: v, color: drawn.has(name) || colors[name] ? colors[name] : undefined, changed: changedPrims.has(name) };
     const src = d && seqs.get(d.array);
@@ -293,6 +379,23 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
       if (chip.changed && typeof at === 'number' && at + d.offset >= 0 && at + d.offset < src.cells.length) src.sourced.set(at + d.offset, colors[d.index] ?? 1);
     }
     view.chips.push(chip);
+  }
+
+  // the "view as…" menu of every card
+  for (const it of view.items) {
+    if (view.viewAs[it.name]) continue;
+    const v = valueOf.get(it.name);
+    const sp = special.get(it.name);
+    const shown = shownKind(it);
+    const r = resolved.get(it.name);
+    view.viewAs[it.name] = {
+      key: viewAsKey(trace.fn, it.name),
+      name: it.name,
+      choice: r?.choice ?? 'auto',
+      ...(shown ? { shown } : {}),
+      options: orderKinds([...(v === undefined ? [] : genericKinds(v)), ...(sp ? [sp] : []), ...(shown ? [shown] : [])]),
+      ...(r?.note ? { note: r.note } : {}),
+    };
   }
   return view;
 }

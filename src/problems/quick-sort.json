@@ -1,0 +1,19 @@
+{
+  "slug": "quick-sort",
+  "title": "Quick Sort",
+  "difficulty": "Medium",
+  "tags": [
+    "sorting",
+    "divide and conquer"
+  ],
+  "description": "Sort in place by partitioning around a pivot (the last item of the range): smaller items go left, then the pivot is swapped into its final place and both sides are sorted recursively. Positions that will never change again turn green, so you can see each pivot settle.",
+  "args": "arr = [7, 2, 9, 4, 1, 8, 3, 6]",
+  "code": "function quickSort(arr) {\n  function partition(lo, hi) {\n    const pivot = arr[hi];\n    let i = lo;\n    for (let j = lo; j < hi; j++) {\n      if (arr[j] < pivot) {\n        [arr[i], arr[j]] = [arr[j], arr[i]];\n        i++;\n      }\n    }\n    [arr[i], arr[hi]] = [arr[hi], arr[i]];\n    return i;\n  }\n  function sort(lo, hi) {\n    if (lo >= hi) return;\n    const p = partition(lo, hi);\n    sort(lo, p - 1);\n    sort(p + 1, hi);\n  }\n  sort(0, arr.length - 1);\n  return arr;\n}\n",
+  "tests": [
+    {"args": "arr = [7, 2, 9, 4, 1, 8, 3, 6]", "expected": "[1, 2, 3, 4, 6, 7, 8, 9]"},
+    {"args": "arr = [3, 1, 2]", "expected": "[1, 2, 3]"},
+    {"args": "arr = [5, 5, 5, 1]", "expected": "[1, 5, 5, 5]"},
+    {"args": "arr = [-3, 10, 0, -8, 4]", "expected": "[-8, -3, 0, 4, 10]"},
+    {"args": "arr = [1]", "expected": "[1]"}
+  ]
+}

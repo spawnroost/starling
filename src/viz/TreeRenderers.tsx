@@ -9,6 +9,7 @@ import { buildCalls } from './recursion';
 import type { CallsAtStep } from './recursion';
 import { Glow, Value, ptrVar } from './Renderers';
 import './viz.css';
+import { ViewAsMenu } from './ViewAsMenu';
 
 /* ---------- binary / n-ary tree ---------- */
 export function BTreeCard({ view, stepKey }: { view: BTreeView; stepKey: number }) {
@@ -33,6 +34,7 @@ export function BTreeCard({ view, stepKey }: { view: BTreeView; stepKey: number 
           {shown > 0 ? `${shown} visited · ` : ''}
           {view.nodes.length} {view.nodes.length === 1 ? 'node' : 'nodes'}
         </span>
+        <ViewAsMenu name={view.name} />
       </div>
       <div className="card__body">
         <div className="tcanvas">

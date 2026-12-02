@@ -45,7 +45,7 @@ function cleanMessage(e: any): { message: string; line?: number } {
  * their value through __ret, and functions maintain a call stack via __enter/__exit.
  */
 export function instrument(source: string): Instrumented {
-  const hints: Hints = { indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {}, heapVars: [], fns: [] };
+  const hints: Hints = { indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {}, heapVars: [], fns: [], lowbit: [], bitVars: [], bitMasks: {}, bitShifts: {}, nestedLoops: false, recursive: [], rangeFns: [] };
   let fn: string | undefined;
   let params: string[] = [];
   let declared: string[] = [];
@@ -222,6 +222,30 @@ export function instrument(source: string): Instrumented {
     const noteHeapVar = (name: string, value: any) => {
       if (t.isNewExpression(value) && t.isIdentifier(value.callee) && /^(MinHeap|MaxHeap|PriorityQueue)$|heap|priority/i.test(value.callee.name) && !hints.heapVars!.includes(name)) hints.heapVars!.push(name);
     };
+    /** bitwise operators: which variables are bit operands, `i & -i`, `n & mask`, `n & (1 << k)` */
+    const BIT_OPS = new Set(['&', '|', '^', '<<', '>>', '>>>']);
+    const bitOperand = (name: string) => !hints.bitVars!.includes(name) && hints.bitVars!.push(name);
+    const noteBinary = (n: any) => {
+      if (!BIT_OPS.has(n.operator)) return;
+      const shift = n.operator.length >= 2 && n.operator[0] === n.operator[1] && n.operator !== '&&';
+      if (t.isIdentifier(n.left)) bitOperand(n.left.name);
+      if (t.isIdentifier(n.right) && !shift) bitOperand(n.right.name);
+      if (n.operator !== '&') return;
+      const negOf = (x: any) => (t.isUnaryExpression(x, { operator: '-' }) && t.isIdentifier(x.argument) ? x.argument.name : null);
+      for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) {
+        const v = negOf(b);
+        if (v && t.isIdentifier(a) && a.name === v && !hints.lowbit!.includes(v)) hints.lowbit!.push(v);
+      }
+      const one = (x: any) => (t.isBinaryExpression(x, { operator: '<<' }) && t.isNumericLiteral(x.left, { value: 1 }) && t.isIdentifier(x.right) ? x.right.name : null);
+      for (const [a, b] of [[n.left, n.right], [n.right, n.left]]) {
+        const k = one(b);
+        if (k && t.isIdentifier(a)) hints.bitShifts![a.name] ??= k;
+      }
+      if (t.isIdentifier(n.left) && t.isIdentifier(n.right)) {
+        const mask = /mask/i.test(n.right.name) ? n.right.name : /mask/i.test(n.left.name) ? n.left.name : null;
+        if (mask) hints.bitMasks![mask] ??= mask === n.right.name ? n.left.name : n.right.name;
+      }
+    };
     const noteLinkRead = (n: any) => {
       if (n.computed || !t.isIdentifier(n.object) || !t.isIdentifier(n.property)) return;
       if (LINK_FIELDS.has(n.property.name)) linkReads.add(n.object.name);
@@ -277,8 +301,23 @@ export function instrument(source: string): Instrumented {
             noteHeapVar(id.name, init);
           }
         },
+        BinaryExpression(path: any) {
+          noteBinary(path.node);
+        },
+        UnaryExpression(path: any) {
+          const { operator, argument } = path.node;
+          if (operator === '~' && t.isIdentifier(argument)) bitOperand(argument.name);
+        },
+        Loop(path: any) {
+          const up = path.findParent((p: any) => p.isLoop() || p.isFunction());
+          if (up && up.isLoop()) hints.nestedLoops = true;
+        },
         AssignmentExpression(path: any) {
           const { left, right, operator } = path.node;
+          if (/^(&|\||\^|<<|>>|>>>)=$/.test(operator) && t.isIdentifier(left)) {
+            bitOperand(left.name);
+            if (t.isIdentifier(right) && !operator.startsWith('<<') && !operator.startsWith('>>')) bitOperand(right.name);
+          }
           if (t.isMemberExpression(left) && left.computed) recordDeps(path);
           if (!t.isIdentifier(left)) return;
           if (operator === '=') {
@@ -382,6 +421,24 @@ export function instrument(source: string): Instrumented {
             const n = path.node;
             const named = fnName(path);
             if (named !== '(anonymous)' && !fnParams.has(named)) fnParams.set(named, paramNames(n.params));
+            if (named !== '(anonymous)' && !hints.recursive!.includes(named)) {
+              let self = false;
+              path.traverse({
+                CallExpression(p: any) {
+                  const c = p.node.callee;
+                  if ((t.isIdentifier(c) && c.name === named) || (t.isMemberExpression(c) && !c.computed && t.isThisExpression(c.object) && t.isIdentifier(c.property) && c.property.name === named)) self = true;
+                },
+              });
+              if (self) {
+                hints.recursive!.push(named);
+                const ps = paramNames(n.params);
+                const at = (re: RegExp, not: number[] = []) => ps.findIndex((x, i) => re.test(x) && !not.includes(i));
+                const node = at(/^(node|idx|index|i|p|pos|o|k|treeIdx|ni|cur)$/i);
+                const lo = at(/^(l|lo|left|start|s|tl|lb|from|nl)$/i, [node]);
+                const hi = at(/^(r|hi|right|end|e|tr|rb|to|nr)$/i, [node, lo]);
+                if (node >= 0 && lo >= 0 && hi >= 0) hints.rangeFns!.push({ fn: named, params: ps, node, lo, hi });
+              }
+            }
             if (n.async || n.generator || !t.isBlockStatement(n.body) || !n.loc) return;
             const line = n.loc.start.line;
             const inner = t.blockStatement(n.body.body, n.body.directives);
