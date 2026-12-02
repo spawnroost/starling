@@ -19,6 +19,10 @@ export interface Frame {
   line: number;
   /** short display forms of the call's arguments ("a", 5, [8], {3}) */
   args?: string[];
+  /** which call this is: a per-run counter, so sibling calls at the same depth stay distinguishable */
+  id: number;
+  /** object ids (as in the snapshots) of the call's arguments, null for primitives; only present when some argument is an object */
+  refs?: (string | null)[];
 }
 
 /** A test that was just evaluated (if / loop / ternary): which line, and what it came to. */
@@ -68,6 +72,14 @@ export interface Hints {
   nodeParams?: string[];
   /** stack/queue variable -> arrays the code indexes by its elements (`nums[stack[stack.length - 1]]`, `temps[st.at(-1)]`) */
   indexedBy?: Record<string, string[]>;
+  /** entry-function params the code reads `.left` / `.right` on (same alias rule as nodeParams): binary-tree roots */
+  treeParams?: string[];
+  /** index variable -> the grid it is a row / column of (`g[r][c]`, also `g[r + dr][c + dc]` -> r, c) */
+  indexOf2D?: Record<string, { grid: string; axis: 'row' | 'col' }>;
+  /** array -> offsets of the cells read when a cell `X[i][j]` (or `X[i]`) is written: `dp[i-1][j]` -> [-1, 0] */
+  deps?: Record<string, number[][]>;
+  /** the same, per source line of the assignment (so a base-case write draws no arrows) */
+  depsAt?: Record<string, Record<number, number[][]>>;
 }
 
 export type ErrorKind = 'syntax' | 'runtime' | 'limit' | 'timeout' | 'args' | 'nofunction';
@@ -91,4 +103,4 @@ export interface Trace {
 }
 
 export const MAX_STEPS = 5000;
-export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {} });
+export const emptyHints = (): Hints => ({ indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {} });

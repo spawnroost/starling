@@ -24,6 +24,7 @@ export class SyntaxFailure extends Error {
 const INDEX_METHODS = new Set(['charAt', 'charCodeAt', 'codePointAt', 'at']);
 const ARRAY_OPS = new Set(['push', 'pop', 'shift', 'unshift']);
 const LINK_FIELDS = new Set(['next', 'prev']);
+const TREE_FIELDS = new Set(['left', 'right']);
 // compound statements get no "after" snapshot; their bodies are traced instead
 const NO_AFTER = new Set([
   'FunctionDeclaration', 'ClassDeclaration', 'BlockStatement', 'IfStatement', 'ForStatement',
@@ -44,11 +45,14 @@ function cleanMessage(e: any): { message: string; line?: number } {
  * their value through __ret, and functions maintain a call stack via __enter/__exit.
  */
 export function instrument(source: string): Instrumented {
-  const hints: Hints = { indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {} };
+  const hints: Hints = { indexOf: {}, indexOfAll: {}, derived: {}, moves: {}, ops: {}, popInWhile: {}, nodeParams: [], indexedBy: {}, treeParams: [], indexOf2D: {}, deps: {}, depsAt: {} };
   let fn: string | undefined;
   let params: string[] = [];
   let declared: string[] = [];
   const linkReads = new Set<string>(); // identifiers `.next` / `.prev` is read or written on
+  const treeReads = new Set<string>(); // identifiers `.left` / `.right` is read or written on
+  const fnParams = new Map<string, string[]>(); // every named function -> its param names
+  const calls: [string, (string | null)[]][] = []; // `dfs(root, 0)` -> ['dfs', ['root', null]]
   const aliases: [string, string][] = []; // `cur = head` -> ['cur', 'head']
   const takenFrom = new Map<string, string>(); // `top = stack.at(-1)` -> top: stack
 
@@ -72,6 +76,49 @@ export function instrument(source: string): Instrumented {
       if (t.isBinaryExpression(n) && t.isNumericLiteral(n.right) && t.isIdentifier(n.left)) return n.operator === '-' ? -n.right.value : n.right.value;
       if (t.isBinaryExpression(n) && n.operator === '+' && t.isNumericLiteral(n.left)) return n.left.value;
       return 0;
+    };
+    /** a grid index: `r`, `r + 1`, or `r + dr` (the base variable is the pointer, the other part a step) */
+    const indexVar2D = (n: any): string | null => {
+      const v = indexVar(n);
+      if (v) return v;
+      if (t.isBinaryExpression(n) && (n.operator === '+' || n.operator === '-') && t.isIdentifier(n.left)) return n.left.name;
+      return null;
+    };
+    /** `X[i][j]` / `X[i]` -> X and its index expressions (outermost last); null when not such a chain on a plain identifier */
+    const indexChain = (n: any): { root: string; idxs: any[] } | null => {
+      const idxs: any[] = [];
+      let cur = n;
+      while (t.isMemberExpression(cur) && cur.computed) {
+        idxs.unshift(cur.property);
+        cur = cur.object;
+      }
+      return t.isIdentifier(cur) && idxs.length ? { root: cur.name, idxs } : null;
+    };
+    /** `dp[i][j] = f(dp[i-1][j], dp[i][j-1])`: the cells of the same array read relative to the one written */
+    const recordDeps = (path: any) => {
+      const left = indexChain(path.node.left);
+      if (!left || left.idxs.length > 2) return;
+      const vars = left.idxs.map((x: any) => indexVar(x));
+      if (vars.some((v: string | null) => !v)) return;
+      const lefts = left.idxs.map(indexOffset);
+      const found: number[][] = [];
+      path.get('right').traverse({
+        MemberExpression(p: any) {
+          const c = indexChain(p.node);
+          if (!c || c.root !== left.root || c.idxs.length !== left.idxs.length) return;
+          const off = c.idxs.map((x: any, k: number) => (indexVar(x) === vars[k] ? indexOffset(x) - lefts[k] : null));
+          if (off.some((o: number | null) => o === null) || off.every((o: number | null) => o === 0)) return;
+          if (!found.some((f) => f.join() === off.join())) found.push(off as number[]);
+        },
+      });
+      if (!found.length) return;
+      const all = (hints.deps![left.root] ??= []);
+      for (const f of found) if (!all.some((a) => a.join() === f.join())) all.push(f);
+      const line = path.getStatementParent()?.node.loc?.start.line;
+      if (typeof line === 'number') {
+        const at = ((hints.depsAt![left.root] ??= {})[line] ??= []);
+        for (const f of found) if (!at.some((a) => a.join() === f.join())) at.push(f);
+      }
     };
     const text = (n: any) => source.slice(n.start, n.end);
     /** `arr[i]`, `arr[i].toLowerCase()`, `s.charAt(i)`, `Number(s[i])`: where does the value come from? */
@@ -163,11 +210,18 @@ export function instrument(source: string): Instrumented {
     };
     const noteAlias = (name: string, value: any) => {
       if (t.isIdentifier(value)) aliases.push([name, value.name]);
+      // `queue = [root]` and `node = queue.shift()` pass nodes through a container
+      if (t.isArrayExpression(value)) for (const e of value.elements) if (t.isIdentifier(e)) aliases.push([name, e.name]);
       const src = linearSource(value);
-      if (src && !t.isIdentifier(value)) takenFrom.set(name, src);
+      if (src && !t.isIdentifier(value)) {
+        takenFrom.set(name, src);
+        if (t.isCallExpression(value)) aliases.push([name, src]);
+      }
     };
     const noteLinkRead = (n: any) => {
-      if (!n.computed && t.isIdentifier(n.object) && t.isIdentifier(n.property) && LINK_FIELDS.has(n.property.name)) linkReads.add(n.object.name);
+      if (n.computed || !t.isIdentifier(n.object) || !t.isIdentifier(n.property)) return;
+      if (LINK_FIELDS.has(n.property.name)) linkReads.add(n.object.name);
+      else if (TREE_FIELDS.has(n.property.name)) treeReads.add(n.object.name);
     };
 
     return {
@@ -220,6 +274,7 @@ export function instrument(source: string): Instrumented {
         },
         AssignmentExpression(path: any) {
           const { left, right, operator } = path.node;
+          if (t.isMemberExpression(left) && left.computed) recordDeps(path);
           if (!t.isIdentifier(left)) return;
           if (operator === '=') {
             addDerived(left.name, right);
@@ -241,6 +296,14 @@ export function instrument(source: string): Instrumented {
         MemberExpression(path: any) {
           noteLinkRead(path.node);
           const { object, property, computed } = path.node;
+          // `g[r][c]`: r indexes the rows of g, c its columns
+          if (computed && t.isMemberExpression(object) && object.computed && t.isIdentifier(object.object)) {
+            const grid = object.object.name;
+            const rv = indexVar2D(object.property);
+            const cv = indexVar2D(property);
+            if (rv) hints.indexOf2D![rv] ??= { grid, axis: 'row' };
+            if (cv) hints.indexOf2D![cv] ??= { grid, axis: 'col' };
+          }
           if (!computed || !t.isIdentifier(object)) return;
           const idx = indexVar(property);
           if (idx) addHint(idx, object.name);
@@ -255,6 +318,10 @@ export function instrument(source: string): Instrumented {
         },
         CallExpression(path: any) {
           const c = path.node.callee;
+          // `queue.push(root)`: the container now holds whatever is pushed
+          if (t.isMemberExpression(c) && !c.computed && t.isIdentifier(c.object) && t.isIdentifier(c.property) && (c.property.name === 'push' || c.property.name === 'unshift'))
+            for (const a of path.node.arguments) if (t.isIdentifier(a)) aliases.push([c.object.name, a.name]);
+          if (t.isIdentifier(c)) calls.push([c.name, path.node.arguments.map((a: any) => (t.isIdentifier(a) ? a.name : null))]);
           if (t.isMemberExpression(c) && !c.computed && t.isIdentifier(c.object) && t.isIdentifier(c.property)) {
             const method = c.property.name;
             if (INDEX_METHODS.has(method)) {
@@ -307,6 +374,8 @@ export function instrument(source: string): Instrumented {
           },
           exit(path: any) {
             const n = path.node;
+            const named = fnName(path);
+            if (named !== '(anonymous)' && !fnParams.has(named)) fnParams.set(named, paramNames(n.params));
             if (n.async || n.generator || !t.isBlockStatement(n.body) || !n.loc) return;
             const line = n.loc.start.line;
             const inner = t.blockStatement(n.body.body, n.body.directives);
@@ -359,13 +428,22 @@ export function instrument(source: string): Instrumented {
     const { message, line } = cleanMessage(e);
     throw new SyntaxFailure(message, line);
   }
-  // params the code treats as linked-list nodes, following `cur = head` aliases to a fixpoint
-  const reads = new Set(linkReads);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const [a, b] of aliases) if (reads.has(a) && !reads.has(b)) grew = !!reads.add(b);
+  // passing a value on (`dfs(root, 0)`) counts as an alias of the callee's param (`root` is what `node.left` is read on in `dfs(node, depth)`)
+  for (const [callee, argNames] of calls) {
+    const ps = fnParams.get(callee);
+    if (ps) argNames.forEach((a, i) => a && ps[i] && ps[i] !== '_' && aliases.push([ps[i], a]));
   }
-  hints.nodeParams = params.filter((p) => reads.has(p));
+  // params the code treats as linked-list nodes / tree roots, following `cur = head` aliases to a fixpoint
+  const closure = (seed: Set<string>) => {
+    const reads = new Set(seed);
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [a, b] of aliases) if (reads.has(a) && !reads.has(b)) grew = !!reads.add(b);
+    }
+    return params.filter((p) => reads.has(p));
+  };
+  hints.nodeParams = closure(linkReads);
+  hints.treeParams = closure(treeReads);
   return { code: out.code, hints, fn, params, declared };
 }
 

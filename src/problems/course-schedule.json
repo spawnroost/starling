@@ -1,0 +1,19 @@
+{
+  "slug": "course-schedule",
+  "title": "Course Schedule",
+  "difficulty": "Medium",
+  "tags": [
+    "graph",
+    "topological sort"
+  ],
+  "description": "There are numCourses courses and each prerequisite [a, b] means b must come before a. Return whether every course can be finished: a topological sort (Kahn's algorithm) that repeatedly takes courses with no unmet prerequisite. The directed graph shows the queue as the frontier and finished courses as visited; indegree appears under each node.",
+  "args": "numCourses = 4, prerequisites = [[1,0],[2,0],[3,1],[3,2]]",
+  "code": "function canFinish(numCourses, prerequisites) {\n  const adj = Array.from({ length: numCourses }, () => []);\n  const indegree = new Array(numCourses).fill(0);\n  for (const [course, pre] of prerequisites) {\n    adj[pre].push(course);\n    indegree[course]++;\n  }\n\n  const queue = [];\n  for (let i = 0; i < numCourses; i++) {\n    if (indegree[i] === 0) queue.push(i);\n  }\n\n  const order = [];\n  while (queue.length > 0) {\n    const node = queue.shift();\n    order.push(node);\n    for (const next of adj[node]) {\n      indegree[next]--;\n      if (indegree[next] === 0) queue.push(next);\n    }\n  }\n  return order.length === numCourses;\n}\n",
+  "tests": [
+    {"args": "numCourses = 2, prerequisites = [[1,0]]", "expected": "true"},
+    {"args": "numCourses = 2, prerequisites = [[1,0],[0,1]]", "expected": "false"},
+    {"args": "numCourses = 4, prerequisites = [[1,0],[2,0],[3,1],[3,2]]", "expected": "true"},
+    {"args": "numCourses = 1, prerequisites = []", "expected": "true"},
+    {"args": "numCourses = 3, prerequisites = [[0,1],[1,2],[2,0]]", "expected": "false"}
+  ]
+}

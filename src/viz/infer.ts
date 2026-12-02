@@ -3,12 +3,21 @@ import { changedPaths, changedVars, keyStr } from './diff';
 import { prevInFrame } from './frames';
 import { classifyLinear, linearOp } from './linear';
 import type { LinearKind, LinearOp } from './linear';
+import { buildGraphs, graphPlan } from './graphs';
+import type { GraphView } from './graphs';
+import { buildGrids } from './grids';
+import type { GridView } from './grids';
 import { buildLists, listPlan } from './lists';
 import type { ListView } from './lists';
 import { classifyPair } from './roles';
-import { indexStep, isComposite, resolve } from './values';
+import { buildTrees, treePlan } from './trees';
+import type { BTreeView } from './trees';
+import { indexStep, isComposite, isTreeNode, nodeLabel, resolve } from './values';
 
 export type { ListView } from './lists';
+export type { BTreeView } from './trees';
+export type { GraphView } from './graphs';
+export type { GridView } from './grids';
 
 export const POINTER_NAMES = /^(i|j|k|l|r|lo|hi|low|high|mid|left|right|start|end|slow|fast|idx|index)$/;
 export const POINTER_COLORS = 6;
@@ -84,13 +93,13 @@ export interface LinearView {
   op?: LinearOp;
 }
 export interface View {
-  items: (SeqView | LinearView | ListView | TableView | TreeView)[];
+  items: (SeqView | LinearView | ListView | BTreeView | GridView | GraphView | TableView | TreeView)[];
   chips: Chip[];
   /** pointers that could not be drawn on an array (out of range / no target) */
   loosePointers: string[];
 }
 
-export const isPointerName = (name: string, hints: Hints) => name in hints.indexOf || POINTER_NAMES.test(name);
+export const isPointerName = (name: string, hints: Hints) => name in hints.indexOf || name in (hints.indexOf2D ?? {}) || POINTER_NAMES.test(name);
 
 /** Stable colour slot per pointer name across the whole trace (order of first appearance). */
 export function pointerColors(trace: Trace): Record<string, number> {
@@ -104,6 +113,10 @@ export function pointerColors(trace: Trace): Record<string, number> {
   }
   // variables that point at linked-list nodes (head, cur, slow...) get colours too
   for (const name of listPlan(trace)?.nodeVars ?? []) if (!(name in out)) out[name] = (n++ % POINTER_COLORS) + 1;
+  // ... and so do variables that point at tree nodes (root, node, cur...)
+  for (const name of treePlan(trace)?.nodeVars ?? []) if (!(name in out)) out[name] = (n++ % POINTER_COLORS) + 1;
+  // ... and the variables that point at graph nodes (node, u, v, cur...)
+  for (const name of graphPlan(trace)?.nodeVars ?? []) if (!(name in out)) out[name] = (n++ % POINTER_COLORS) + 1;
   return out;
 }
 
@@ -128,15 +141,26 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
   const hints = trace.hints;
   const vars: [string, SVal][] = Object.entries(step.vars).map(([k, v]) => [k, resolve(v, idx)]);
 
+  // graphs (adjacency lists, edge lists) and grids / DP tables come first: what they draw is not repeated as a sequence, JSON tree or table
+  const graphs = buildGraphs(trace, stepIndex, step, idx, colors);
+  const grids = buildGrids(trace, stepIndex, step, idx, colors, graphs.tagged);
+  const drawn2D = (name: string) => graphs.tagged.has(name) || grids.tagged.has(name);
+
   // sequences: flat arrays always; strings only when something indexes them
   const hintTargets = new Set(Object.values(hints.indexOfAll).flat());
   const seqs = new Map<string, SeqView>();
   const linear = classifyLinear(trace);
   const linears: LinearView[] = [];
   for (const [name, v] of vars) {
+    if (drawn2D(name)) continue;
     const cls = linear[name];
     if (cls && isComposite(v) && v.k === 'arr') {
-      const cells = v.v.filter((x) => !(isComposite(x) && x.k === 'trunc'));
+      // a queue / stack of tree nodes shows the nodes' values
+      const label = (x: SVal, at: Map<string, Composite>): SVal => {
+        const r = resolve(x, at);
+        return isTreeNode(r) ? nodeLabel(r) : x;
+      };
+      const cells = v.v.filter((x) => !(isComposite(x) && x.k === 'trunc')).map((x) => label(x, idx));
       const lv: LinearView = { type: 'linear', kind: cls.kind, name, id: v.id, cells, truncated: cells.length < v.v.length };
       if (cls.mono) {
         lv.mono = cls.mono.dir;
@@ -148,7 +172,10 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
       }
       const before = prev?.vars[name];
       const old = before === undefined ? undefined : resolve(before, indexStep(prev));
-      if (isComposite(old) && old.k === 'arr') lv.op = linearOp(old.v, v.v)?.op;
+      if (isComposite(old) && old.k === 'arr') {
+        const prevIdx = indexStep(prev);
+        lv.op = linearOp(old.v.map((x) => label(x, prevIdx)), v.v.map((x) => label(x, idx)))?.op;
+      }
       linears.push(lv);
       continue;
     }
@@ -198,15 +225,25 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
   }
   view.items.push(...seqs.values(), ...linears);
 
+  // grids / DP tables, then the graph
+  view.items.push(...grids.views);
+  if (graphs.view) view.items.push(graphs.view);
+  for (const t of graphs.tables)
+    view.items.push({ type: 'table', kind: 'map', name: t.name, id: t.id, truncated: false, rows: t.rows.map((r) => ({ key: r.key, keyStr: String(r.key), value: r.value, changed: false })) });
+
   // linked lists: every object with a next/prev link, grouped into cards; variables holding nodes become tags
   const lists = buildLists(trace, step, idx, changed, colors);
   view.items.push(...lists.views);
+
+  // binary / n-ary trees: every object with left/right (or children), one card per group of linked nodes
+  const btrees = buildTrees(trace, stepIndex, step, idx, colors);
+  view.items.push(...btrees.views);
 
   // tables and trees
   const tables: TableView[] = [];
   const trees: TreeView[] = [];
   for (const [name, v] of vars) {
-    if (seqs.has(name) || !isComposite(v) || lists.tagged.has(name) || (linear[name] && v.k === 'arr')) continue;
+    if (seqs.has(name) || !isComposite(v) || lists.tagged.has(name) || btrees.tagged.has(name) || drawn2D(name) || (linear[name] && v.k === 'arr')) continue;
     if (v.k === 'map') {
       tables.push({ type: 'table', kind: 'map', name, id: v.id, truncated: false, rows: v.v.map(([k, val]) => ({ key: k, keyStr: keyStr(k), value: val, changed: changed.has(`${v.id}:${keyStr(k)}`) })) });
     } else if (v.k === 'set') {
@@ -223,7 +260,7 @@ function buildViewAt(trace: Trace, stepIndex: number, prev: Step | undefined, co
 
   // primitives as chips (pointer integers keep their colour)
   for (const [name, v] of vars) {
-    if (isComposite(v) || seqs.has(name) || lists.tagged.has(name)) continue;
+    if (isComposite(v) || seqs.has(name) || lists.tagged.has(name) || btrees.tagged.has(name)) continue;
     const d = hints.derived?.[name];
     const chip: Chip = { name, value: v, color: drawn.has(name) || colors[name] ? colors[name] : undefined, changed: changedPrims.has(name) };
     const src = d && seqs.get(d.array);

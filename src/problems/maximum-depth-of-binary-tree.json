@@ -1,0 +1,18 @@
+{
+  "slug": "maximum-depth-of-binary-tree",
+  "title": "Maximum Depth of Binary Tree",
+  "difficulty": "Easy",
+  "tags": [
+    "trees",
+    "recursion"
+  ],
+  "description": "Return the number of nodes on the longest path from the root down to a leaf. Recurse into the left and right subtrees and take the deeper one. Trees are written as LeetCode level-order arrays (null marks a missing node) and become TreeNode objects before the call.",
+  "args": "root = [3, 9, 20, null, null, 15, 7]",
+  "code": "function maxDepth(root) {\n  if (root === null) return 0;\n  const left = maxDepth(root.left);\n  const right = maxDepth(root.right);\n  return 1 + Math.max(left, right);\n}\n",
+  "tests": [
+    {"args": "root = [3, 9, 20, null, null, 15, 7]", "expected": "3"},
+    {"args": "root = [1, null, 2]", "expected": "2"},
+    {"args": "root = [1]", "expected": "1"},
+    {"args": "root = []", "expected": "0"}
+  ]
+}

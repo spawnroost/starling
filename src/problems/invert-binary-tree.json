@@ -1,0 +1,18 @@
+{
+  "slug": "invert-binary-tree",
+  "title": "Invert Binary Tree",
+  "difficulty": "Easy",
+  "tags": [
+    "trees",
+    "recursion"
+  ],
+  "description": "Mirror a binary tree: swap the left and right child of every node, and return the root. Trees are written as LeetCode level-order arrays (null marks a missing node) and become TreeNode objects before the call.",
+  "args": "root = [4, 2, 7, 1, 3, 6, 9]",
+  "code": "function invertTree(root) {\n  if (root === null) return null;\n  const left = invertTree(root.left);\n  const right = invertTree(root.right);\n  root.left = right;\n  root.right = left;\n  return root;\n}\n",
+  "tests": [
+    {"args": "root = [4, 2, 7, 1, 3, 6, 9]", "expected": "[4, 7, 2, 9, 6, 3, 1]"},
+    {"args": "root = [2, 1, 3]", "expected": "[2, 3, 1]"},
+    {"args": "root = [1, 2]", "expected": "[1, null, 2]"},
+    {"args": "root = []", "expected": "null"}
+  ]
+}

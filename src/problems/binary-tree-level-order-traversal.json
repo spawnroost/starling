@@ -1,0 +1,18 @@
+{
+  "slug": "binary-tree-level-order-traversal",
+  "title": "Binary Tree Level Order Traversal",
+  "difficulty": "Medium",
+  "tags": [
+    "trees",
+    "bfs"
+  ],
+  "description": "Return the node values level by level, left to right. A queue holds the nodes still to visit; each pass of the while loop empties one level and fills the next. Trees are written as LeetCode level-order arrays (null marks a missing node) and become TreeNode objects before the call.",
+  "args": "root = [3, 9, 20, null, null, 15, 7]",
+  "code": "function levelOrder(root) {\n  if (root === null) return [];\n  const result = [];\n  const queue = [root];\n\n  while (queue.length > 0) {\n    const size = queue.length;\n    const level = [];\n    for (let i = 0; i < size; i++) {\n      const node = queue.shift();\n      level.push(node.val);\n      if (node.left) queue.push(node.left);\n      if (node.right) queue.push(node.right);\n    }\n    result.push(level);\n  }\n  return result;\n}\n",
+  "tests": [
+    {"args": "root = [3, 9, 20, null, null, 15, 7]", "expected": "[[3], [9, 20], [15, 7]]"},
+    {"args": "root = [1, 2, 3, 4, 5]", "expected": "[[1], [2, 3], [4, 5]]"},
+    {"args": "root = [1]", "expected": "[[1]]"},
+    {"args": "root = []", "expected": "[]"}
+  ]
+}

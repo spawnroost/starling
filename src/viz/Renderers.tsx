@@ -10,7 +10,7 @@ import type { ListChainView, Tag } from './lists';
 import { isComposite, show } from './values';
 import './viz.css';
 
-const ptrVar = (n: number) => `var(--c-pointer-${n})`;
+export const ptrVar = (n: number) => `var(--c-pointer-${n})`;
 
 /** Inline value with syntax-ish colouring. */
 export function Value({ v, max = 40 }: { v: SVal; max?: number }) {
@@ -21,7 +21,7 @@ export function Value({ v, max = 40 }: { v: SVal; max?: number }) {
   return <span className="v--comp">{show(v, max)}</span>;
 }
 
-function Glow({ stepKey, color }: { stepKey: number; color?: number }) {
+export function Glow({ stepKey, color }: { stepKey: number; color?: number }) {
   const reduced = useReducedMotion();
   return <motion.span key={stepKey} className="glow" style={color ? { background: `color-mix(in srgb, ${ptrVar(color)} 55%, transparent)` } : undefined} initial={{ opacity: 0.9 }} animate={{ opacity: 0 }} transition={{ duration: reduced ? 0.01 : 0.9, ease: 'easeOut' }} />;
 }

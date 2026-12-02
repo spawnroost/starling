@@ -1,0 +1,19 @@
+{
+  "slug": "fibonacci-memo",
+  "title": "Fibonacci with Memo",
+  "difficulty": "Easy",
+  "tags": [
+    "recursion",
+    "dp"
+  ],
+  "description": "Compute the n-th Fibonacci number with recursion plus a cache. Watch the Calls panel: the first time a value is needed the call recurses; later calls with the same argument return straight from the cache and carry a memo badge.",
+  "args": "n = 6",
+  "code": "function fibonacci(n) {\n  const memo = new Map();\n\n  function fib(k) {\n    if (k <= 1) return k;\n    if (memo.has(k)) return memo.get(k);\n    const value = fib(k - 1) + fib(k - 2);\n    memo.set(k, value);\n    return value;\n  }\n\n  return fib(n);\n}\n",
+  "tests": [
+    {"args": "n = 6", "expected": "8"},
+    {"args": "n = 0", "expected": "0"},
+    {"args": "n = 1", "expected": "1"},
+    {"args": "n = 10", "expected": "55"},
+    {"args": "n = 20", "expected": "6765"}
+  ]
+}

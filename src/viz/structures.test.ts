@@ -330,7 +330,9 @@ describe('end to end: linked lists', () => {
     const vs = views(t);
     const last = vs[vs.length - 2];
     expect(listsIn(last)[0].chains[0].nodes.map((n) => n.label)).toEqual([1, 2]);
-    expect(last.items.some((i) => i.type === 'tree' && i.name === 't')).toBe(true);
+    // ... it is drawn as a tree card, not as a JSON tree
+    expect(last.items.some((i) => i.type === 'btree')).toBe(true);
+    expect(last.items.some((i) => i.type === 'tree' && i.name === 't')).toBe(false);
   });
 
   it('listPlan is null for traces without nodes', () => {

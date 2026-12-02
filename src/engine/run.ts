@@ -2,6 +2,8 @@ import { instrument, parseArgs, SyntaxFailure } from './instrument';
 import { LIST_GLOBALS, prepareArgs } from './lists';
 import type { NodeCtor } from './lists';
 import { createSerializer } from './serialize';
+import { prepareTreeArgs, TREE_GLOBALS } from './trees';
+import type { TreeCtor } from './trees';
 import { emptyHints, MAX_STEPS } from './types';
 import type { Cond, Frame, Step, Trace, TraceError } from './types';
 
@@ -16,8 +18,12 @@ export function shortArg(v: unknown): string {
       return 'ƒ';
     case 'object':
       if (v === null) return 'null';
-      if (Array.isArray(v)) return `[${v.length}]`;
+      if (Array.isArray(v)) return v.length <= 6 && v.every((x) => x === null || ['number', 'boolean', 'string'].includes(typeof x)) ? `[${v.map((x) => (typeof x === 'string' ? JSON.stringify(x.length > 6 ? x.slice(0, 5) + '…' : x) : String(x))).join(',')}]` : `[${v.length}]`;
       if (v instanceof Map || v instanceof Set) return `${v instanceof Map ? 'Map' : 'Set'}(${v.size})`;
+      if ('left' in v && 'right' in v && 'val' in v) {
+        const val = (v as { val: unknown }).val;
+        if (val === null || typeof val !== 'object') return `⟨${shortArg(val)}⟩`;
+      }
       return `{${Object.keys(v).length}}`;
     default:
       return String(v);
@@ -28,10 +34,11 @@ function createRuntime(maxSteps: number) {
   const ser = createSerializer();
   const steps: Step[] = [];
   const stack: Frame[] = [];
+  let calls = 0; // call counter: Frame.id
   let limit = false;
   let quiet = false; // building arguments with the user's own classes must not show up as steps
   let pending: Cond | undefined; // a ternary's result, attached to the next step
-  const frames = () => stack.slice(-64).map((f) => ({ fn: f.fn, line: f.line, ...(f.args ? { args: f.args } : {}) }));
+  const frames = () => stack.slice(-64).map((f) => ({ fn: f.fn, line: f.line, id: f.id, ...(f.args ? { args: f.args } : {}), ...(f.refs ? { refs: f.refs } : {}) }));
   const take = (step: Step) => {
     if (pending) step.cond = pending;
     pending = undefined;
@@ -91,7 +98,8 @@ function createRuntime(maxSteps: number) {
     },
     enter(fn: string, line: number, args?: unknown[]) {
       if (quiet) return;
-      stack.push({ fn, line, args: args?.map(shortArg) });
+      const refs = args?.map((a) => (typeof a === 'object' && a !== null ? ser.idOf(a) : null));
+      stack.push({ fn, line, id: ++calls, args: args?.map(shortArg), ...(refs?.some((r) => r) ? { refs } : {}) });
     },
     exit() {
       if (quiet) return;
@@ -133,15 +141,20 @@ export function runTrace(source: string, argsSrc: string, maxSteps = MAX_STEPS):
   const rt = createRuntime(maxSteps);
   const last = () => rt.steps[rt.steps.length - 1]?.line;
   try {
-    // ListNode / DoublyListNode are offered as globals unless the code declares its own (a parameter would clash with a `class`)
-    const globalNames = (Object.keys(LIST_GLOBALS) as (keyof typeof LIST_GLOBALS)[]).filter((n) => !inst.declared.includes(n));
+    // ListNode / DoublyListNode / TreeNode are offered as globals unless the code declares its own (a parameter would clash with a `class`)
+    const globals: Record<string, unknown> = { ...LIST_GLOBALS, ...TREE_GLOBALS };
+    const globalNames = Object.keys(globals).filter((n) => !inst.declared.includes(n));
     const factory = new Function(
       '__t', '__ret', '__enter', '__exit', '__c', ...globalNames,
-      `${inst.code}\n;return [typeof ${inst.fn} === "function" ? ${inst.fn} : undefined, typeof ListNode === "function" ? ListNode : undefined];`,
+      `${inst.code}\n;return [typeof ${inst.fn} === "function" ? ${inst.fn} : undefined, typeof ListNode === "function" ? ListNode : undefined, typeof TreeNode === "function" ? TreeNode : undefined];`,
     );
-    const [userFn, NodeClass] = factory(rt.t, rt.ret, rt.enter, rt.exit, rt.c, ...globalNames.map((n) => LIST_GLOBALS[n])) as [((...a: unknown[]) => unknown) | undefined, NodeCtor | undefined];
+    const [userFn, NodeClass, TreeClass] = factory(rt.t, rt.ret, rt.enter, rt.exit, rt.c, ...globalNames.map((n) => globals[n])) as [((...a: unknown[]) => unknown) | undefined, NodeCtor | undefined, TreeCtor | undefined];
     if (!userFn) return { ...head, steps: rt.steps, error: { kind: 'nofunction', message: 'Define a function to visualize it.' } };
-    const callArgs = rt.quietly(() => prepareArgs(args.names, args.values, inst.params, inst.hints.nodeParams ?? [], NodeClass));
+    const callArgs = rt.quietly(() => {
+      const nodeParams = inst.hints.nodeParams ?? [];
+      const treed = prepareTreeArgs(args.values, inst.params, inst.hints.treeParams ?? [], nodeParams, TreeClass);
+      return prepareArgs(args.names, treed, inst.params, nodeParams, NodeClass);
+    });
     const result = userFn(...callArgs);
     return { ...head, steps: rt.steps, returned: true, result: rt.ser.value(result) };
   } catch (e) {

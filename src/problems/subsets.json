@@ -1,0 +1,18 @@
+{
+  "slug": "subsets",
+  "title": "Subsets",
+  "difficulty": "Medium",
+  "tags": [
+    "recursion",
+    "backtracking"
+  ],
+  "description": "Return every subset of nums (the power set). Backtracking: record the current path, then for each remaining number choose it, recurse, and un-choose it. The Calls panel shows the choose / explore / un-choose tree.",
+  "args": "nums = [1, 2, 3]",
+  "code": "function subsets(nums) {\n  const result = [];\n\n  function backtrack(start, path) {\n    result.push([...path]);\n    for (let i = start; i < nums.length; i++) {\n      path.push(nums[i]);\n      backtrack(i + 1, path);\n      path.pop();\n    }\n  }\n\n  backtrack(0, []);\n  return result;\n}\n",
+  "tests": [
+    {"args": "nums = [1, 2, 3]", "expected": "[[], [1], [1, 2], [1, 2, 3], [1, 3], [2], [2, 3], [3]]"},
+    {"args": "nums = [0]", "expected": "[[], [0]]"},
+    {"args": "nums = []", "expected": "[[]]"},
+    {"args": "nums = [4, 5]", "expected": "[[], [4], [4, 5], [5]]"}
+  ]
+}

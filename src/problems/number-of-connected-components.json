@@ -1,0 +1,19 @@
+{
+  "slug": "number-of-connected-components",
+  "title": "Number of Connected Components in an Undirected Graph",
+  "difficulty": "Medium",
+  "tags": [
+    "graph",
+    "bfs"
+  ],
+  "description": "Given n nodes and a list of undirected edges, count the connected components. Build an adjacency list, then start a BFS from every node not yet visited. The graph is drawn from the edges and n; visited nodes fill in as each component is explored.",
+  "args": "n = 5, edges = [[0,1],[1,2],[3,4]]",
+  "code": "function countComponents(n, edges) {\n  const adj = Array.from({ length: n }, () => []);\n  for (const [a, b] of edges) {\n    adj[a].push(b);\n    adj[b].push(a);\n  }\n\n  const visited = new Array(n).fill(false);\n  let count = 0;\n  for (let start = 0; start < n; start++) {\n    if (visited[start]) continue;\n    count++;\n    visited[start] = true;\n    const queue = [start];\n    while (queue.length > 0) {\n      const node = queue.shift();\n      for (const next of adj[node]) {\n        if (!visited[next]) {\n          visited[next] = true;\n          queue.push(next);\n        }\n      }\n    }\n  }\n  return count;\n}\n",
+  "tests": [
+    {"args": "n = 5, edges = [[0,1],[1,2],[3,4]]", "expected": "2"},
+    {"args": "n = 5, edges = [[0,1],[1,2],[2,3],[3,4]]", "expected": "1"},
+    {"args": "n = 4, edges = []", "expected": "4"},
+    {"args": "n = 3, edges = [[0,1]]", "expected": "2"},
+    {"args": "n = 6, edges = [[0,1],[2,3],[4,5],[1,2]]", "expected": "2"}
+  ]
+}

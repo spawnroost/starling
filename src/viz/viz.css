@@ -140,3 +140,74 @@
 .ptr--static { position: static; width: auto; }
 .llink { flex: none; margin-top: 11px; fill: none; stroke: var(--text-faint); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .llink__off { stroke: var(--c-error); stroke-dasharray: 3 3; }
+
+/* binary / n-ary tree */
+.tcanvas { overflow-x: auto; padding: 4px 6px 6px; }
+.tcanvas__inner { position: relative; margin: 0 auto; }
+.tedges { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.tedge { stroke: var(--border-strong); stroke-width: 1.5; fill: none; transition: stroke var(--dur) var(--ease); }
+.tedge--path { stroke: var(--c-active); }
+.tnode { position: absolute; left: 0; top: 0; width: var(--tsize); height: var(--tsize); }
+.tnode__c { position: relative; display: grid; place-items: center; width: 100%; height: 100%; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--bg-elevated); font: 500 var(--text-sm) / 1 var(--font-mono); color: var(--text); overflow: hidden; transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease); }
+.tnode--visited .tnode__c { border-color: var(--c-visited); color: var(--text-muted); background: color-mix(in srgb, var(--c-visited) 16%, var(--bg-elevated)); }
+.tnode--frontier .tnode__c { border-color: var(--c-frontier); background: color-mix(in srgb, var(--c-frontier) 16%, var(--bg-elevated)); color: var(--text); }
+.tnode--path .tnode__c { border-color: color-mix(in srgb, var(--c-active) 60%, transparent); }
+.tnode--active .tnode__c { border-color: var(--c-active); box-shadow: 0 0 0 1px var(--c-active); background: color-mix(in srgb, var(--c-active) 16%, var(--bg-elevated)); color: var(--text); }
+.tnode__n { position: absolute; top: -7px; right: -9px; min-width: 14px; padding: 1px 3px; border-radius: var(--radius-full); background: var(--bg-sunken); border: 1px solid var(--border); font: 500 var(--text-2xs) / 10px var(--font-mono); text-align: center; color: var(--text-faint); }
+.tnode__tags { position: absolute; top: calc(100% + 3px); left: 50%; display: flex; gap: 2px; transform: translateX(-50%); pointer-events: none; }
+.tnode__tag { padding: 1px 5px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--c) 16%, var(--bg-sunken)); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); color: var(--c); font: 600 var(--text-2xs) / 13px var(--font-mono); white-space: nowrap; }
+
+/* recursion: call stack + call tree */
+.calls__toggle { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.calls__toggle svg { width: 14px; height: 14px; color: var(--text-faint); transition: transform var(--dur-fast) var(--ease); }
+.calls__toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.calls__body { display: flex; flex-direction: column; gap: var(--space-3); }
+.cstack { display: flex; flex-direction: column; gap: 3px; max-height: 148px; overflow-y: auto; }
+.cstack__title { font: 600 var(--text-2xs) / 1 var(--font-ui); text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-faint); margin-bottom: 2px; }
+.cstack__row { padding: 3px var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-elevated); font: 400 var(--text-xs) / 16px var(--font-mono); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cstack__row--cur { border-color: var(--c-active); background: color-mix(in srgb, var(--c-active) 14%, var(--bg-elevated)); color: var(--text); }
+.ctree { overflow-x: auto; padding: 2px 2px 4px; }
+.cnode { position: absolute; left: 0; top: 0; width: 76px; }
+.cnode__box { position: relative; display: flex; align-items: center; justify-content: center; height: 24px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-elevated); font: 500 var(--text-xs) / 1 var(--font-mono); color: var(--text); transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), opacity var(--dur) var(--ease); }
+.cnode__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cnode--stack .cnode__box { border-color: color-mix(in srgb, var(--c-active) 55%, transparent); }
+.cnode--cur .cnode__box { border-color: var(--c-active); box-shadow: 0 0 0 1px var(--c-active); background: color-mix(in srgb, var(--c-active) 16%, var(--bg-elevated)); }
+.cnode--done .cnode__box { opacity: 0.55; }
+.cnode--memo .cnode__box { border-style: dashed; border-color: var(--c-frontier); }
+.cnode__memo { position: absolute; top: -8px; right: -4px; padding: 1px 4px; border-radius: var(--radius-full); background: var(--bg-sunken); border: 1px solid var(--c-frontier); color: var(--c-frontier); font: 600 var(--text-2xs) / 9px var(--font-ui); text-transform: uppercase; letter-spacing: 0.04em; }
+.cnode__ret { display: block; margin-top: 2px; text-align: center; font: 400 var(--text-2xs) / 12px var(--font-mono); color: var(--text-faint); white-space: nowrap; }
+.ctree__more { margin-top: var(--space-2); color: var(--text-faint); font: 500 var(--text-xs) / 1 var(--font-mono); }
+@media (prefers-reduced-motion: reduce) { .tedge, .tnode__c, .cnode__box { transition: none; } }
+
+/* grid / DP table */
+.grid__scroll { overflow: auto; max-height: 360px; padding: 6px 6px 4px; }
+.grid__inner { position: relative; margin: 0 auto; }
+.grid__cols { display: grid; gap: 3px; height: var(--gtop); margin-left: var(--ghdr); }
+.grid__body { display: flex; flex-direction: column; gap: 3px; }
+.grid__row { display: grid; gap: 3px; }
+.ghead { display: flex; align-items: center; justify-content: center; gap: 2px; color: var(--text-faint); font: 400 var(--text-2xs) / 12px var(--font-mono); }
+.ghead--col { flex-direction: column; justify-content: flex-end; }
+.ghead--row { justify-content: flex-start; gap: 3px; padding-right: 3px; }
+.ghead--on .ghead__i { color: var(--text); }
+.ghead__tag { max-width: 100%; padding: 0 4px; border-radius: var(--radius-full); background: color-mix(in srgb, var(--c) 16%, transparent); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); color: var(--c); font: 600 var(--text-2xs) / 13px var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gcell { position: relative; display: grid; place-items: center; width: var(--gcell); height: var(--gcell); border: 1px solid var(--border-strong); border-radius: var(--radius-md); background: var(--bg-elevated); font: 500 var(--text-sm) / 1 var(--font-mono); color: var(--text); overflow: hidden; transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease), color var(--dur) var(--ease); }
+.gcell__v { display: block; max-width: 100%; overflow: hidden; text-overflow: clip; white-space: pre; }
+.gcell__v--str { color: var(--syn-string); }
+.gcell--visited { border-color: var(--c-visited); background: color-mix(in srgb, var(--c-visited) 18%, var(--bg-elevated)); color: var(--text-muted); }
+.gcell--frontier { border-color: var(--c-frontier); background: color-mix(in srgb, var(--c-frontier) 16%, var(--bg-elevated)); color: var(--text); }
+.gcell--cur { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); background: color-mix(in srgb, var(--ring) 14%, var(--bg-elevated)); color: var(--text); }
+.gcell--blank { border-style: dashed; background: transparent; color: var(--text-faint); }
+.gcell--blank .gcell__v { opacity: 0.5; }
+.grid__arrows { position: absolute; inset: 0; overflow: visible; pointer-events: none; color: var(--c-active); }
+.grid__arrow { stroke: var(--c-active); stroke-width: 1.5; stroke-linecap: round; }
+
+/* graph */
+.gnode__tags { position: absolute; bottom: calc(100% + 2px); left: 50%; display: flex; gap: 2px; transform: translateX(-50%); pointer-events: none; }
+.gnode__labels { position: absolute; top: calc(100% + 2px); left: 50%; display: flex; gap: 4px; transform: translateX(-50%); font: 400 var(--text-2xs) / 12px var(--font-mono); white-space: nowrap; pointer-events: none; }
+.gedge { color: var(--border-strong); }
+.gedge line { stroke: var(--border-strong); stroke-width: 1.5; transition: stroke var(--dur) var(--ease); }
+.gedge--active { color: var(--c-active); }
+.gedge--active line { stroke: var(--c-active); stroke-width: 2; }
+.gedge__w { fill: var(--text-muted); font: 500 var(--text-2xs) var(--font-mono); }
+@media (prefers-reduced-motion: reduce) { .gcell, .gedge line { transition: none; } }
+.gmarker { fill: var(--text-faint); }

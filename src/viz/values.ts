@@ -40,12 +40,25 @@ export function isLinkNode(v: SVal): v is ObjVal {
   return (!('next' in o) || isLinkTarget(o.next)) && (!('prev' in o) || isLinkTarget(o.prev));
 }
 
+const isChildren = (x: SVal | undefined) => isComposite(x) && (x.k === 'arr' || x.k === 'ref');
+
+/** An object with `left` / `right` links (to objects or null), or a `children` array: a tree node of any class. Linked-list nodes (next/prev) are not. */
+export function isTreeNode(v: SVal): v is ObjVal {
+  if (!isComposite(v) || v.k !== 'obj') return false;
+  const o = v.v;
+  if ('next' in o || 'prev' in o) return false;
+  if ('left' in o || 'right' in o) return (!('left' in o) || isLinkTarget(o.left)) && (!('right' in o) || isLinkTarget(o.right));
+  return 'children' in o && isChildren(o.children);
+}
+
 /** The value a list node shows in its box: `val`, else `value` / `data`, else its first plain field. */
 export function nodeLabel(v: ObjVal): SVal {
   for (const k of ['val', 'value', 'data']) if (k in v.v) return v.v[k];
-  const first = Object.entries(v.v).find(([k, x]) => k !== 'next' && k !== 'prev' && !isComposite(x));
+  const first = Object.entries(v.v).find(([k, x]) => !LINK_FIELD.has(k) && !isComposite(x));
   return first ? first[1] : undefined;
 }
+
+const LINK_FIELD = new Set(['next', 'prev', 'left', 'right', 'children']);
 
 const MAX_LIST = 10000;
 /** Values along a list's `next` chain (cycle-safe). `cycle`: the chain loops back; `truncated`: it was cut short by the serializer. */
@@ -66,6 +79,54 @@ export function listToArray(v: SVal): { values: SVal[]; cycle: boolean; truncate
   }
   return { values, cycle: false, truncated: true };
 }
+
+/**
+ * A binary tree as LeetCode level-order values, trailing nulls trimmed (cycle-safe).
+ * `cycle`: a node is its own descendant; `truncated`: cut short by the serializer.
+ */
+export function treeToArray(v: SVal): { values: SVal[]; cycle: boolean; truncated: boolean } | null {
+  if (!isTreeNode(v) || !('left' in v.v || 'right' in v.v)) return null;
+  const idx = indexStep({ line: 0, vars: { v }, stack: [] });
+  const seen = new Set<string>([v.id]);
+  const values: SVal[] = [];
+  let cycle = false;
+  let truncated = false;
+  let level: (ObjVal | null)[] = [v];
+  while (level.some((n) => n) && values.length < MAX_LIST) {
+    const next: (ObjVal | null)[] = [];
+    for (const n of level) {
+      if (!n) {
+        values.push(null);
+        continue;
+      }
+      values.push(nodeLabel(n));
+      for (const side of ['left', 'right']) {
+        const c = n.v[side];
+        if (c === null || c === undefined) {
+          next.push(null);
+          continue;
+        }
+        const node: SVal = resolve(c, idx);
+        if (!isTreeNode(node)) {
+          if (isComposite(node) && node.k === 'trunc') truncated = true;
+          next.push(null);
+        } else if (seen.has(node.id)) {
+          cycle = true;
+          next.push(null);
+        } else {
+          seen.add(node.id);
+          next.push(node);
+        }
+      }
+    }
+    level = next;
+  }
+  while (values.length && values[values.length - 1] === null) values.pop();
+  return { values, cycle, truncated: truncated || values.length >= MAX_LIST };
+}
+
+const treeText = (t: { values: SVal[]; cycle: boolean; truncated: boolean }, each: (x: SVal) => string, max = Infinity) =>
+  `[${t.values.slice(0, max).map(each).join(',')}${t.values.length > max || t.truncated ? ',…' : ''}]${t.cycle ? '↺' : ''}`;
 
 /** Short display form of a primitive or small composite. */
 export function show(v: SVal, max = 28): string {
@@ -88,6 +149,8 @@ function fmt(v: SVal, d: number): string {
     case 'obj': {
       const list = listToArray(v);
       if (list) return `[${list.values.map((x) => fmt(x, d + 1)).join(', ')}${list.truncated ? ', …' : ''}]${list.cycle ? '↺' : ''}`;
+      const tree = treeToArray(v);
+      if (tree) return treeText(tree, (x) => fmt(x, d + 1)).replace(/,/g, ', ');
       return d > 1 ? '{…}' : '{' + Object.entries(v.v).map(([a, b]) => `${a}: ${fmt(b, d + 1)}`).join(', ') + '}';
     }
     case 'ref':
@@ -126,6 +189,8 @@ export function shortVal(v: SVal, idx?: Map<string, Composite>, maxStr = 10): st
     case 'obj': {
       const list = listToArray(r);
       if (list) return `[${list.values.slice(0, 6).map((x) => shortVal(x)).join(',')}${list.values.length > 6 || list.truncated ? ',…' : ''}]${list.cycle ? '↺' : ''}`;
+      const tree = treeToArray(r);
+      if (tree) return treeText(tree, (x) => shortVal(x), 6);
       return `{${Object.keys(r.v).length}}`;
     }
     case 'map':

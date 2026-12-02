@@ -1,0 +1,19 @@
+{
+  "slug": "unique-paths",
+  "title": "Unique Paths",
+  "difficulty": "Medium",
+  "tags": [
+    "dp",
+    "grid"
+  ],
+  "description": "A robot moves only right or down on an m x n grid. dp[i][j] is the number of ways to reach cell (i, j): the sum of the cell above and the cell to the left. The arrows show which cells each new value was built from; cells not written yet stay faint.",
+  "args": "m = 3, n = 4",
+  "code": "function uniquePaths(m, n) {\n  const dp = Array.from({ length: m }, () => new Array(n).fill(1));\n  for (let i = 1; i < m; i++) {\n    for (let j = 1; j < n; j++) {\n      dp[i][j] = dp[i - 1][j] + dp[i][j - 1];\n    }\n  }\n  return dp[m - 1][n - 1];\n}\n",
+  "tests": [
+    {"args": "m = 3, n = 7", "expected": "28"},
+    {"args": "m = 3, n = 2", "expected": "3"},
+    {"args": "m = 1, n = 1", "expected": "1"},
+    {"args": "m = 7, n = 3", "expected": "28"},
+    {"args": "m = 10, n = 10", "expected": "48620"}
+  ]
+}

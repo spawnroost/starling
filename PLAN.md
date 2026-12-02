@@ -169,3 +169,42 @@ Otherwise arrays stay sequences as today. Pointers never attach to stack/queue c
 - Deep-equal comparison helper (pure, tested): numbers, strings, arrays, nested arrays, objects, linked lists via listToArray, `anyOrder` sorts top-level arrays (and inner arrays' order kept).
 - New examples (JSON files with slug/title/difficulty/tags/description/args/code/tests; starter code is a working solution so it visualizes out of the box): Valid Parentheses (stack), Daily Temperatures (monotonic stack of indices), Sliding Window Maximum (monotonic deque), Number of Recent Calls-style queue or "Moving Average from Data Stream" as a function, Reverse Linked List, Linked List Cycle (fast/slow, pos syntax), Merge Two Sorted Lists (two list params), Middle of the Linked List.
 - Sidebar Examples: group by first tag (collapsible), show difficulty + solved mark; server `problems.ts` reads the same JSON so tags/stats keep working (check it ignores `tests`).
+
+## M3 spec (2026-12-02)
+Built in two parts, same rules as M2: unit tests for new pure logic; `npx tsc --noEmit -p .`, `npm test`, `npm run build` green; tokens from src/design/tokens.css, SPRING/FADE motion, reduced motion respected. Each new view must also stop the same variable showing as a JSON tree/table.
+
+### Part A: binary trees + recursion view
+**Engine**
+- Serializer: `left`/`right`/`children` join LINK_KEYS-style handling: following them does not add depth (capped by MAX_ITEMS nodes and `seen` -> `ref`), so a 7-level, 100-node tree serializes fully.
+- Frame gains `id: number` (a per-run counter bumped in `__enter`), so two sibling calls at the same depth (fib(n-1) then fib(n-2)) are distinguishable. Keep old traces/tests working.
+- Worker global `TreeNode(val = 0, left = null, right = null)` (LeetCode-compatible, `new`-able; user's own wins), like ListNode.
+- Hints: `hints.treeParams`: params the code reads `.left`/`.right` on (same alias rule as nodeParams). An array literal arg for such a param is LeetCode level-order (`root = [3,9,20,null,null,15,7]`) -> TreeNode tree; `[]`/`null` -> null. Return value that is a tree node shows as level-order array (trailing nulls trimmed) in results/test compare (`treeToArray` in values.ts, cycle guard).
+
+**Tree view (src/viz/trees.ts + renderer)**
+- Collect every object at the step with `left`/`right` (or `children` array) by id; roots = nodes no other collected node points to. One "tree" card per root (skip nodes that are also linked-list nodes).
+- Layout: tidy layered layout (in-order x for binary, leaf-count x for n-ary); positions keyed by node id so edits animate as moves. SVG edges, nodes as circles with `val`.
+- Variables holding a node (root, node, cur, p, q, parent…) -> coloured pointer tags on that node (pointer colours). Recursion: every frame on the stack that has a node-valued param marks it; the current frame's node is "active", ancestors on the stack are the "path" (highlight edges root->active). 
+- Visited: a node is "visited" once any frame has entered with it as an argument earlier in the trace (or a queue/stack var held it and it was removed); show visit order numbers small beside nodes (DFS/BFS order). Queue/stack of nodes (BFS `queue = [root]`) renders its slots as node values, and those nodes get the "frontier" colour.
+- Changed links (a `left`/`right` id changed vs prev step, e.g. invert tree) animate.
+
+**Recursion view**
+- When the trace has any recursive call (same fn on the stack twice), show a "Calls" panel: (1) call stack, top first, each row `fn(args)` from Frame.args, current highlighted; (2) recursion tree built from frame ids across the whole trace: node per call labelled `fn(args)`, returned value under it once returned (from the step with `ret` in that frame), the current call highlighted, calls not yet made hidden (so it grows as you scrub), finished calls dimmed. Memo hits (a call that returns without making calls and has a matching earlier call with the same args) get a "memo" badge. Cap 300 nodes; beyond that show "…N more".
+- Panel is collapsible, sits under the main cards; layout via the same tidy-tree helper as tree view.
+
+**Examples (JSON with tests, working starter code):** Maximum Depth of Binary Tree (recursive DFS), Invert Binary Tree, Binary Tree Level Order Traversal (BFS queue), Validate BST (recursion with bounds), Fibonacci with memo (recursion tree + memo badges), Subsets (backtracking).
+
+### Part B: grids / DP / matrix traversal + graphs
+**Grid / DP (src/viz/grids.ts + renderer)**
+- An array of arrays whose rows are all flat (numbers/strings/booleans/null), ≥1 row, -> "grid" card: cells in a table with row/col index headers. 1D arrays named /^(dp|memo|cache|f)$/i or with a dependency hint below get the DP styling too (cells empty until first written: `undefined`/`null`/initial fill value shown faint).
+- Pointers: hints `indexOf2D[name] = { grid, axis: 'row'|'col' }` from `g[r][c]` member chains (also `g[r+dr][c+dc]` -> derived). Row/col pointer pairs draw as a highlighted cell plus row/col tags on the headers; `[r, c]` arrays popped from a queue/stack also mark a cell (current).
+- Changed cells flash (diff by id + index path). Dependency arrows: instrument records, for each assignment `X[i][j] = expr` (or `X[i] = expr`), the offsets of reads of the same array in `expr` (`dp[i-1][j]`, `dp[i][j-1]`, `dp[i-1][j-1]`) -> `hints.deps[name] = [[-1,0],[0,-1],…]`. On a step that wrote cell (i,j), draw arrows from those cells to it.
+- Matrix traversal: a `visited` Set of `"r,c"` strings, a boolean grid of the same shape, or writes that change grid cells in place (e.g. '1' -> '0' / 2 for rotting oranges) colour cells as visited; cells inside a queue/stack var of `[r,c]` pairs get the frontier colour. Count of visited shown in the card head.
+- Strings of length ≥2 in rows of a grid (`["abc","def"]`) are not split; only arrays of arrays.
+
+**Graph (src/viz/graphs.ts + renderer)**
+- Detect: (a) `graph`/`adj`/`g` or any array of arrays of ints where every int is a valid index (adjacency list); (b) Map/object whose values are arrays of keys of the same map (adj map); (c) `edges` = array of [u,v] (or [u,v,w]) pairs plus an int `n` param -> build adjacency for display. Names /^(adj|graph|g|edges|neighbors)$/ win ties with grid.
+- Layout: deterministic force layout (seeded, ~200 iterations, computed once per trace from the union of edges across steps) so nodes never jump between steps. Directed if the adjacency is not symmetric (arrows), weights shown on edges.
+- State colours: current node (a var named node/u/v/cur/curr holding a node key, or the current frame's param), frontier (in a queue/stack/heap var), visited (in a visited Set/array/boolean array/indegree-0 processed), edges being explored (the `u -> v` pair when both vars are set) highlighted. Distances/indegree arrays indexed by node show as small labels under nodes.
+- Cap: 60 nodes drawn, otherwise fall back to the adjacency table.
+
+**Examples:** Number of Islands (DFS flood fill), Rotting Oranges (multi-source BFS), Unique Paths (2D DP with deps), Longest Common Subsequence (2D DP), Climbing Stairs (1D dp), Course Schedule (topological sort, edges + n), Clone Graph is skipped; use Number of Connected Components (edges + n, BFS) instead.

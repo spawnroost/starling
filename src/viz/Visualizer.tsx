@@ -2,6 +2,8 @@ import { LayoutGroup } from 'framer-motion';
 import { useMemo } from 'react';
 import type { Trace } from '../engine/types';
 import { Chips, LinearCard, ListCard, SeqCard, TableCard, TreeCard } from './Renderers';
+import { GraphCard, GridCard } from './GridRenderers';
+import { CallsPanel, BTreeCard } from './TreeRenderers';
 import { Crumbs, WhatRan } from './WhatRan';
 import { explainStep } from './explain';
 import { helperContext } from './frames';
@@ -46,6 +48,12 @@ export function Visualizer({ trace, index, dim }: { trace: Trace | null; index: 
                 return <LinearCard key={`n:${it.name}`} view={it} />;
               case 'list':
                 return <ListCard key={it.id} view={it} stepKey={shownIndex} />;
+              case 'btree':
+                return <BTreeCard key={it.id} view={it} stepKey={shownIndex} />;
+              case 'grid':
+                return <GridCard key={`g:${it.id}`} view={it} stepKey={shownIndex} />;
+              case 'graph':
+                return <GraphCard key={it.id} view={it} stepKey={shownIndex} />;
               case 'table':
                 return <TableCard key={`t:${it.name}`} view={it} stepKey={shownIndex} />;
               default:
@@ -55,6 +63,7 @@ export function Visualizer({ trace, index, dim }: { trace: Trace | null; index: 
           <Chips chips={view.chips} stepKey={shownIndex} />
         </LayoutGroup>
       </div>
+      <CallsPanel trace={trace} index={index} />
     </div>
   );
 }

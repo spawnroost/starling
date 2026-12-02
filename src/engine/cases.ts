@@ -1,5 +1,5 @@
 /** Test cases for examples: pure comparison plus a single-case runner (used by the worker, and directly in unit tests). */
-import { isLinkNode, listToArray, show, toPlain } from '../viz/values';
+import { isLinkNode, isTreeNode, listToArray, show, toPlain, treeToArray } from '../viz/values';
 import type { SVal } from './types';
 import { runTrace } from './run';
 
@@ -66,11 +66,15 @@ export function deepEqual(got: unknown, expected: unknown, opts: { anyOrder?: bo
   return eq(got, expected);
 }
 
-/** A returned value as a plain JS value; a linked list becomes its values (a cyclic one can never equal an array). */
+/** A returned value as a plain JS value; a linked list becomes its values, a binary tree its level-order array (a cyclic one can never equal an array). */
 export function plainResult(v: SVal): unknown {
   if (isLinkNode(v)) {
     const list = listToArray(v);
     if (list) return list.cycle || list.truncated ? { cycle: list.cycle, truncated: list.truncated, values: list.values.map(toPlain) } : list.values.map(toPlain);
+  }
+  if (isTreeNode(v)) {
+    const tree = treeToArray(v);
+    if (tree) return tree.cycle || tree.truncated ? { cycle: tree.cycle, truncated: tree.truncated, values: tree.values.map(toPlain) } : tree.values.map(toPlain);
   }
   return toPlain(v);
 }
